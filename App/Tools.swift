@@ -117,101 +117,115 @@ enum Tools {
     static var specs: [ToolSpec] {
         [
             spec(
+                "read",
+                "Read a UTF-8 text file and return line-numbered content.",
+                ["file_path": ("string", "Path to read, resolved by the filesystem backend."),
+                 "offset": ("number", "1-based first line to return. Defaults to 1."),
+                 "limit": ("number", "Maximum number of lines to return. Defaults to 2000.")],
+                required: ["file_path"]
+            ),
+            spec(
+                "write",
+                "Create or fully replace a UTF-8 text file.",
+                ["file_path": ("string", "Path to write, resolved by the filesystem backend. Provide `file_path` before `content` in the arguments."),
+                 "content": ("string", "Full UTF-8 text content to write.")],
+                required: ["file_path", "content"]
+            ),
+            spec(
+                "edit",
+                "Edit an existing UTF-8 text file by replacing literal text.",
+                ["file_path": ("string", "Path to edit, resolved by the filesystem backend. Provide `file_path` before `old_string` and `new_string` in the arguments."),
+                 "old_string": ("string", "Literal text to replace."),
+                 "new_string": ("string", "Literal replacement text. Use an empty string to delete the match."),
+                 "replace_all": ("boolean", "Replace all matches. Defaults to false; when false, old_string must appear exactly once.")],
+                required: ["file_path", "old_string", "new_string"]
+            ),
+            spec(
+                "glob",
+                "Find files, not directories, whose paths match a glob pattern, including hidden and ignored files. Returns up to 100 paths in modification-time order; a larger result keeps the first 100 paths and reports how many were omitted.",
+                ["pattern": ("string", "Glob pattern to match file paths against (e.g. \"**/*.ts\", \"src/**/*.test.js\"). A pattern with no \"/\" matches the basename at any depth, so \"*\" and \"*.ts\" both search the whole tree; include a separator to anchor the depth."),
+                 "path": ("string", "Directory to search in. Defaults to the session workspace; a relative path resolves against it.")],
+                required: ["pattern"]
+            ),
+            spec(
+                "grep",
+                "Search file contents with a ripgrep regular expression. Returns matching lines with line numbers, grouped by file. Returns up to 250 matches; a larger result reports how many were omitted.",
+                ["pattern": ("string", "Regular expression to search for (ripgrep syntax)."),
+                 "path": ("string", "File or directory to search. Defaults to the session workspace; a relative path resolves against it."),
+                 "include": ("string", "One glob filter for which files to search (e.g. \"*.ts\", \"*.{js,jsx}\"). Not a list; negation is not supported.")],
+                required: ["pattern"]
+            ),
+            spec(
+                "web_fetch",
+                "Fetch the content of a specific HTTP(S) URL and return it decoded to text.",
+                ["url": ("string", "The HTTP(S) URL to fetch.")],
+                required: ["url"]
+            ),
+            spec(
+                "todo_write",
+                "Record and update a task list to plan multi-step work and show progress; skip it for trivial single-step tasks. Add one todo per concrete step before you start. While work remains, keep exactly one todo `in_progress`. Mark each todo `completed` as soon as it is done.",
+                ["todos": ("array", "The COMPLETE task list, replacing any previous list. Each item is an object {\"content\": string, \"status\": \"pending\" | \"in_progress\" | \"completed\"}.")],
+                required: ["todos"]
+            ),
+            spec(
                 "list_dir",
-                "列出工作目录里某个目录的内容（名字、是否目录、字节数）。",
+                "【本客户端扩展】列出工作目录里某个目录的内容（名字、是否目录、字节数）。DSH 桌面版没有对应的独立工具。",
                 ["path": ("string", "相对工作目录的路径，省略表示工作目录根。")],
                 required: []
             ),
             spec(
-                "read_file",
-                "读取工作目录里一个文本文件的内容。",
-                ["path": ("string", "相对工作目录的文件路径。"),
-                 "max_lines": ("integer", "最多读多少行，默认 2000。")],
-                required: ["path"]
-            ),
-            spec(
-                "write_file",
-                "把文本写入工作目录里的文件（会覆盖同名文件，自动创建上级目录）。",
-                ["path": ("string", "相对工作目录的文件路径。"),
-                 "content": ("string", "要写入的完整文本。")],
-                required: ["path", "content"]
-            ),
-            spec(
                 "make_dir",
-                "在工作目录里新建目录（含上级目录）。",
+                "【本客户端扩展】在工作目录里新建目录（含上级目录）。",
                 ["path": ("string", "相对工作目录的目录路径。")],
                 required: ["path"]
             ),
             spec(
                 "delete_path",
-                "删除工作目录里的文件或目录（目录会连同内容一起删）。",
+                "【本客户端扩展】删除工作目录里的文件或目录（目录会连同内容一起删）。",
                 ["path": ("string", "相对工作目录的路径。")],
                 required: ["path"]
             ),
             spec(
                 "move_path",
-                "移动或重命名工作目录里的文件/目录。",
+                "【本客户端扩展】移动或重命名工作目录里的文件/目录。",
                 ["from": ("string", "源路径。"),
                  "to": ("string", "目标路径。")],
                 required: ["from", "to"]
             ),
             spec(
-                "edit_file",
-                "把文件里的一段文本替换成新文本（和桌面端的编辑工具一样按原文匹配，不重写整个文件）。",
-                ["path": ("string", "文件路径。"),
-                 "old_text": ("string", "要被替换掉的原文本，必须和文件里一模一样（含缩进）。"),
-                 "new_text": ("string", "替换成的新文本，空字符串表示删除这段。"),
-                 "replace_all": ("boolean", "这段文本出现多次时是否全部替换，默认 false（出现多次会报错让你给更长上下文）。")],
-                required: ["path", "old_text", "new_text"]
-            ),
-            spec(
-                "search_files",
-                "在目录里按正则搜索文本，返回命中的 路径:行号: 那一行。用来在一个项目里找代码或找文件。",
-                ["pattern": ("string", "正则表达式，例如 TODO 或 func\\s+main。"),
-                 "path": ("string", "从哪个目录开始搜，省略表示工作目录根。"),
-                 "max_results": ("integer", "最多返回多少条，默认 50。")],
-                required: ["pattern"]
+                "copy_path",
+                "【本客户端扩展】复制文件或目录（源不动）。",
+                ["from": ("string", "源路径。"),
+                 "to": ("string", "目标路径。")],
+                required: ["from", "to"]
             ),
             spec(
                 "file_info",
-                "查一个路径是否存在、是文件还是目录、多大、什么时候改的。",
+                "【本客户端扩展】查一个路径是否存在、是文件还是目录、多大、什么时候改的。",
                 ["path": ("string", "要查的路径。")],
                 required: ["path"]
             ),
             spec(
-                "copy_path",
-                "复制文件或目录（源不动）。",
-                ["from": ("string", "源路径。"),
-                 "to": ("string", "目标路径。")],
-                required: ["from", "to"]
-            ),
-            spec(
-                "fetch_url",
-                "抓取一个 http/https 网址，返回正文文本（HTML 会去掉标签）。",
-                ["url": ("string", "完整网址，必须带 http:// 或 https://。")],
-                required: ["url"]
-            ),
-            spec(
                 "run_js",
-                "在 JavaScriptCore 里执行一段 JS，返回 console.log 的输出。适合算数、处理文本、跑小脚本。",
+                "【本客户端扩展】在 JavaScriptCore 里执行一段 JS，返回 console.log 的输出。适合算数、处理文本、跑小脚本。iOS 上没有 shell，这是本 App 提供的脚本工具。",
                 ["code": ("string", "要执行的 JavaScript 源码，用 console.log 输出。")],
                 required: ["code"]
             ),
             spec(
                 "now",
-                "拿到当前的日期、时间和时区。",
+                "【本客户端扩展】拿到当前的日期、时间和时区。",
                 [:],
                 required: []
             ),
             spec(
                 "open_url",
-                "在设备上打开一个网址或别的 App 的 URL scheme（例如 https://…、shortcuts://、safari://、maps://），会切到那个 App。",
+                "【本客户端扩展】在设备上打开一个网址或别的 App 的 URL scheme（例如 https://…、shortcuts://、safari://、maps://），会切到那个 App。",
                 ["url": ("string", "完整 URL，没有 scheme 时按 https:// 处理。")],
                 required: ["url"]
             ),
             spec(
                 "app_config",
-                "读取或修改这个 App 自己的设置（模型、推理等级、卡片不透明度、轮数上限、开跑前提醒、系统提示词）。action=get 列出当前值；action=set 需要 key 和 value。",
+                "【本客户端扩展】读取或修改这个 App 自己的设置（模型、推理等级、卡片不透明度、轮数上限、开跑前提醒、系统提示词）。action=get 列出当前值；action=set 需要 key 和 value。",
                 ["action": ("string", "get 或 set，默认 get。"),
                  "key": ("string", "set 时的键：model / effort / base_url / card_opacity / max_rounds / warn_before_run / system_prompt。"),
                  "value": ("string", "set 时的新值，统一按字符串传（布尔用 true/false）。")],
@@ -219,7 +233,7 @@ enum Tools {
             ),
             spec(
                 "screen_watch",
-                "开启或结束「屏幕识别」：开启后 App 会每 N 秒截一张屏幕发给 flash 模型看，结果以系统通知和对话消息的形式回给你。用户说「帮我看看屏幕上是什么」「识别一下屏幕」时用它。开启需要用户点一次系统的「开始直播」按钮（iOS 限制，你只需告诉用户去点）。",
+                "【本客户端扩展】开启或结束「屏幕识别」：开启后 App 会每 N 秒截一张屏幕发给 flash 模型看，结果以系统通知和对话消息的形式回给你。用户说「帮我看看屏幕上是什么」「识别一下屏幕」时用它。开启需要用户点一次系统的「开始直播」按钮（iOS 限制，你只需告诉用户去点）。",
                 ["action": ("string", "start 开启，stop 结束，status 查看状态。"),
                  "prompt": ("string", "希望从屏幕里得到什么，例如「用户在问什么？给出一句回答建议」。"),
                  "interval": ("number", "间隔秒数，1~5，默认 3。")],
@@ -227,7 +241,7 @@ enum Tools {
             ),
             spec(
                 "open_settings",
-                "尝试打开系统设置（比如应用存储、通知、隐私页），用于「用户要去做一件 App 里做不到的事」时把用户带到能做的地方。返回是否跳成功和该说的话。",
+                "【本客户端扩展】尝试打开系统设置（比如应用存储、通知、隐私页），用于「用户要去做一件 App 里做不到的事」时把用户带到能做的地方。返回是否跳成功和该说的话。",
                 ["section": ("string", "可选，想去的设置分区名，例如 General、STORAGE、PRIVACY、NOTIFICATIONS；留空就打开设置首页。")],
                 required: []
             ),
@@ -252,17 +266,19 @@ enum Tools {
         do {
             let args = try parseArguments(arguments)
             switch name {
+            case "read":       return try readFile(args)
+            case "write":      return try writeFile(args)
+            case "edit":       return try editFile(args)
+            case "glob":       return try globFiles(args)
+            case "grep":       return try grepFiles(args)
+            case "web_fetch":  return try await fetchURL(args)
+            case "todo_write": return try todoWrite(args)
             case "list_dir":   return try listDir(args)
-            case "read_file":  return try readFile(args)
-            case "write_file": return try writeFile(args)
             case "make_dir":   return try makeDir(args)
             case "delete_path": return try deletePath(args)
             case "move_path":  return try movePath(args)
-            case "edit_file":  return try editFile(args)
-            case "search_files": return try searchFiles(args)
             case "file_info":  return try fileInfo(args)
             case "copy_path":  return try copyPath(args)
-            case "fetch_url":  return try await fetchURL(args)
             case "run_js":     return try runJS(args)
             case "screen_watch":
                 let action = try string(args, "action", fallback: "status")
@@ -275,7 +291,7 @@ enum Tools {
             case "open_url":   return try await openURL(args)
             case "app_config": return try appConfig(args)
             case "open_settings": return try await openSettings(args)
-            default:           return "错误：没有名为 \(name) 的工具。可用工具：list_dir, read_file, write_file, edit_file, make_dir, delete_path, move_path, copy_path, search_files, file_info, fetch_url, run_js, now, open_url, app_config, open_settings"
+            default:           return "错误：没有名为 \(name) 的工具。可用工具：read, write, edit, glob, grep, web_fetch, todo_write, list_dir, make_dir, delete_path, move_path, copy_path, file_info, run_js, now, open_url, app_config, open_settings"
             }
         } catch {
             let text = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
@@ -504,8 +520,9 @@ enum Tools {
     }
 
     private static func readFile(_ args: [String: Any]) throws -> String {
-        let path = try string(args, "path")
-        let maxLines = max(1, intValue(args, "max_lines", fallback: 2000))
+        let path = try string(args, "file_path")
+        let offset = max(1, intValue(args, "offset", fallback: 1))
+        let limit = max(1, intValue(args, "limit", fallback: 2000))
         let url = try Workspace.resolve(path)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw ToolFailure.message("没有这个文件：\(path)")
@@ -514,25 +531,49 @@ enum Tools {
         guard let text = String(data: data, encoding: .utf8) else {
             throw ToolFailure.message("这是二进制文件（\(data.count) 字节），不能当文本读：\(path)")
         }
-        let lines = text.components(separatedBy: "\n")
-        if lines.count > maxLines {
-            let head = lines.prefix(maxLines).joined(separator: "\n")
-            return "\(path)（共 \(lines.count) 行，只给出前 \(maxLines) 行）\n" + clip(head)
+        let lines = text.isEmpty ? [] : text.components(separatedBy: "\n")
+        let totalLines = lines.count
+        let startIndex = min(offset - 1, totalLines)
+        let endIndex = min(totalLines, startIndex + limit)
+        let shown = Array(lines[startIndex..<endIndex])
+        let displayPath = Workspace.relativePath(of: url)
+
+        let body: String
+        if shown.isEmpty {
+            body = "(End of file - total \(totalLines) lines)"
+        } else {
+            let width = String(endIndex).count
+            let numbered = shown.enumerated().map { index, line in
+                let number = String(startIndex + index + 1)
+                let padded = String(repeating: " ", count: max(0, width - number.count)) + number
+                return "\(padded): \(line)"
+            }.joined(separator: "\n")
+            let endLine = startIndex + shown.count
+            let footer: String
+            if endLine < totalLines {
+                footer = "(Showing lines \(offset)-\(endLine) of \(totalLines). Use offset=\(endLine + 1) to continue.)"
+            } else {
+                footer = "(End of file - total \(totalLines) lines)"
+            }
+            body = numbered + "\n\n" + footer
         }
-        return clip(text.isEmpty ? "（空文件）" : text)
+        let envelope = "<path>\(displayPath)</path>\n<type>file</type>\n<content>\n\(body)\n</content>"
+        return clip(envelope)
     }
 
     private static func writeFile(_ args: [String: Any]) throws -> String {
-        let path = try string(args, "path")
+        let path = try string(args, "file_path")
         let content = try string(args, "content")
         let url = try Workspace.resolve(path)
+        let existed = FileManager.default.fileExists(atPath: url.path)
         let parent = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true, attributes: nil)
         guard let data = content.data(using: .utf8) else {
             throw ToolFailure.message("内容无法编码成 UTF-8")
         }
         try data.write(to: url, options: .atomic)
-        return "已写入 \(Workspace.relativePath(of: url))（\(data.count) 字节）"
+        let verb = existed ? "Updated" : "Created"
+        return "<path>\(Workspace.relativePath(of: url))</path>\n<type>file</type>\n<content>\n\(verb) file\n</content>"
     }
 
     private static func makeDir(_ args: [String: Any]) throws -> String {
@@ -575,13 +616,13 @@ enum Tools {
 
     /// 按原文替换：和桌面端的编辑工具同一套语义（默认要求唯一匹配）。
     private static func editFile(_ args: [String: Any]) throws -> String {
-        let path = try string(args, "path")
-        let oldText = try string(args, "old_text")
-        let newText = try string(args, "new_text", fallback: "")
+        let path = try string(args, "file_path")
+        let oldText = try string(args, "old_string")
+        let newText = try string(args, "new_string", fallback: "")
         let replaceAll = (args["replace_all"] as? Bool) ?? false
 
         guard !oldText.isEmpty else {
-            throw ToolFailure.message("old_text 不能为空，没法定位要改哪一段")
+            throw ToolFailure.message("old_string 不能为空，没法定位要改哪一段")
         }
         let url = try Workspace.resolve(path)
         guard FileManager.default.fileExists(atPath: url.path) else {
@@ -593,7 +634,7 @@ enum Tools {
         }
         let occurrences = text.components(separatedBy: oldText).count - 1
         if occurrences == 0 {
-            throw ToolFailure.message("文件里没有这段原文，什么都没改：\(path)。先用 read_file 看一眼现在的实际内容。")
+            throw ToolFailure.message("文件里没有这段原文，什么都没改：\(path)。先用 read 看一眼现在的实际内容。")
         }
         if occurrences > 1 && !replaceAll {
             throw ToolFailure.message("这段原文在 \(path) 里出现了 \(occurrences) 次，不知道该改哪一处。给更长的上下文，或者把 replace_all 设成 true。")
@@ -611,41 +652,145 @@ enum Tools {
             throw ToolFailure.message("改完的内容没法编码成 UTF-8")
         }
         try out.write(to: url, options: .atomic)
-        let changed = replaceAll ? occurrences : 1
-        return "已修改 \(Workspace.relativePath(of: url))（替换 \(changed) 处，现在 \(out.count) 字节）"
+        let displayPath = Workspace.relativePath(of: url)
+        if replaceAll {
+            return "The file \(displayPath) has been updated. All occurrences were successfully replaced."
+        }
+        return "The file \(displayPath) has been updated successfully."
     }
 
-    /// 按正则搜目录里的文本行。跳过隐藏文件、二进制和超大文件。
-    private static func searchFiles(_ args: [String: Any]) throws -> String {
+    /// 把 glob 通配符翻译成正则。`**/` 匹配任意层目录，`*` 不跨目录，`?` 匹配单个字符。
+    private static func globToRegex(_ pattern: String) -> String {
+        var out = ""
+        var index = pattern.startIndex
+        while index < pattern.endIndex {
+            let ch = pattern[index]
+            if ch == "*" {
+                let next = pattern.index(after: index)
+                if next < pattern.endIndex && pattern[next] == "*" {
+                    let after = pattern.index(after: next)
+                    if after < pattern.endIndex && pattern[after] == "/" {
+                        out += "(?:.*/)?"
+                        index = after
+                    } else {
+                        out += ".*"
+                        index = next
+                    }
+                } else {
+                    out += "[^/]*"
+                }
+            } else if ch == "?" {
+                out += "[^/]"
+            } else {
+                out += NSRegularExpression.escapedPattern(for: String(ch))
+            }
+            index = pattern.index(after: index)
+        }
+        return "^" + out + "$"
+    }
+
+    /// 路径是否命中 glob：不含 `/` 的模式按文件名匹配，含 `/` 的按相对路径匹配。
+    private static func pathMatchesGlob(_ candidate: String, _ relative: String, _ pattern: String) -> Bool {
+        let lowered = pattern.hasPrefix("./") ? String(pattern.dropFirst(2)) : pattern
+        let regexPattern = globToRegex(lowered)
+        guard let regex = try? NSRegularExpression(pattern: regexPattern) else { return false }
+        let target = lowered.contains("/") ? relative : candidate
+        let range = NSRange(target.startIndex..<target.endIndex, in: target)
+        return regex.firstMatch(in: target, options: [], range: range) != nil
+    }
+
+    private static func relativeTo(_ url: URL, root: URL) -> String {
+        let base = root.standardizedFileURL.path
+        let full = url.standardizedFileURL.path
+        if full == base { return "." }
+        if full.hasPrefix(base + "/") {
+            return String(full.dropFirst(base.count + 1))
+        }
+        return url.lastPathComponent
+    }
+
+    /// 按 glob 找文件（含隐藏文件），按修改时间从新到旧，最多 100 条。
+    private static func globFiles(_ args: [String: Any]) throws -> String {
         let pattern = try string(args, "pattern")
         let path = try string(args, "path", fallback: ".")
-        let maxResults = max(1, intValue(args, "max_results", fallback: 50))
+        let root = try Workspace.resolve(path)
+        let manager = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard manager.fileExists(atPath: root.path, isDirectory: &isDirectory) else {
+            throw ToolFailure.message("没有这个路径：\(path)")
+        }
+        guard isDirectory.boolValue else {
+            throw ToolFailure.message("glob 的 path 要是目录：\(path)")
+        }
+
+        let limit = 100
+        let keys: [URLResourceKey] = [.isDirectoryKey, .contentModificationDateKey]
+        var found: [(url: URL, modified: Date)] = []
+        let enumerator = manager.enumerator(
+            at: root,
+            includingPropertiesForKeys: keys,
+            options: [],
+            errorHandler: { _, _ in true }
+        )
+        while let item = enumerator?.nextObject() as? URL {
+            let name = item.lastPathComponent
+            if [".git", ".svn", ".hg", ".bzr", ".jj", ".sl"].contains(name) {
+                enumerator?.skipDescendants()
+                continue
+            }
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
+            if values?.isDirectory == true { continue }
+            let relative = relativeTo(item, root: root)
+            guard pathMatchesGlob(name, relative, pattern) else { continue }
+            found.append((item, values?.contentModificationDate ?? Date.distantPast))
+        }
+
+        if found.isEmpty { return "No files found" }
+        found.sort { $0.modified > $1.modified }
+        let shown = found.prefix(limit).map { Workspace.relativePath(of: $0.url) }
+        if found.count > limit {
+            return shown.joined(separator: "\n")
+                + "\n\n(Showing \(limit) of \(found.count) paths. Narrow pattern or path to see more.)"
+        }
+        return shown.joined(separator: "\n")
+    }
+
+    /// 按正则搜文本行（区分大小写），跳过隐藏文件、二进制和超大文件，最多 250 条。
+    private static func grepFiles(_ args: [String: Any]) throws -> String {
+        let pattern = try string(args, "pattern")
+        let path = try string(args, "path", fallback: ".")
+        let include = (try? string(args, "include", fallback: "")) ?? ""
 
         let regex: NSRegularExpression
         do {
-            regex = try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            regex = try NSRegularExpression(pattern: pattern, options: [])
         } catch {
             throw ToolFailure.message("正则写得不对：\(error.localizedDescription)")
         }
 
         let start = try Workspace.resolve(path)
-        guard FileManager.default.fileExists(atPath: start.path) else {
+        let manager = FileManager.default
+        var isDirectory: ObjCBool = false
+        guard manager.fileExists(atPath: start.path, isDirectory: &isDirectory) else {
             throw ToolFailure.message("没有这个路径：\(path)")
         }
 
-        var hits: [String] = []
-        var scanned = 0
+        let limit = 250
         let keys: [URLResourceKey] = [.isDirectoryKey, .fileSizeKey]
-        let manager = FileManager.default
+        var hits: [(path: String, line: Int, text: String)] = []
+        var seen = 0
+        var scanned = 0
 
         func scan(_ file: URL) {
-            guard hits.count < maxResults else { return }
-            let values = try? file.resourceValues(forKeys: Set(keys))
+            let values = try? file.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
             if values?.isDirectory == true {
-                let children = (try? manager.contentsOfDirectory(at: file,
-                                                                 includingPropertiesForKeys: keys,
-                                                                 options: [.skipsHiddenFiles])) ?? []
+                let children = (try? manager.contentsOfDirectory(
+                    at: file,
+                    includingPropertiesForKeys: keys,
+                    options: []
+                )) ?? []
                 for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                    if child.lastPathComponent.hasPrefix(".") { continue }
                     scan(child)
                 }
                 return
@@ -653,24 +798,120 @@ enum Tools {
             if (values?.fileSize ?? 0) > 1_500_000 { return }
             guard let data = try? Data(contentsOf: file),
                   let text = String(data: data, encoding: .utf8) else { return }
+            let name = file.lastPathComponent
+            let relative = relativeTo(file, root: start)
+            if !include.isEmpty && !pathMatchesGlob(name, relative, include) { return }
             scanned += 1
             let display = Workspace.relativePath(of: file)
             let lines = text.components(separatedBy: "\n")
-            for (index, line) in lines.enumerated() {
-                if hits.count >= maxResults { return }
+            for (index, rawLine) in lines.enumerated() {
+                let line = rawLine.hasSuffix("\r") ? String(rawLine.dropLast()) : rawLine
                 let range = NSRange(line.startIndex..<line.endIndex, in: line)
-                if regex.firstMatch(in: line, options: [], range: range) != nil {
-                    hits.append("\(display):\(index + 1): \(line.trimmingCharacters(in: .whitespaces))")
+                guard regex.firstMatch(in: line, options: [], range: range) != nil else { continue }
+                seen += 1
+                if hits.count < limit {
+                    hits.append((display, index + 1, line))
                 }
             }
         }
 
-        scan(start)
-        if hits.isEmpty {
-            return "没有匹配 \(pattern)（扫了 \(scanned) 个文本文件）"
+        if isDirectory.boolValue {
+            let children = (try? manager.contentsOfDirectory(
+                at: start,
+                includingPropertiesForKeys: keys,
+                options: []
+            )) ?? []
+            for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                if child.lastPathComponent.hasPrefix(".") { continue }
+                scan(child)
+            }
+        } else {
+            scan(start)
         }
-        let tail = hits.count >= maxResults ? "\n…（到上限 \(maxResults) 条了，可能还有更多）" : ""
-        return "匹配 \(hits.count) 条（扫了 \(scanned) 个文本文件）\n" + hits.joined(separator: "\n") + tail
+
+        if seen == 0 { return "No matches found" }
+
+        var order: [String] = []
+        var grouped: [String: [(Int, String)]] = [:]
+        for hit in hits {
+            if grouped[hit.path] == nil {
+                order.append(hit.path)
+                grouped[hit.path] = []
+            }
+            grouped[hit.path]?.append((hit.line, hit.text))
+        }
+        let sections = order.map { file -> String in
+            let rows = (grouped[file] ?? []).map { "Line \($0.0): \($0.1)" }.joined(separator: "\n")
+            return file + "\n" + rows
+        }
+
+        let noun = seen == 1 ? "match" : "matches"
+        let header = hits.count < seen
+            ? "Found \(hits.count) of \(seen) matches"
+            : "Found \(seen) \(noun)"
+        var result = header + "\n\n" + sections.joined(separator: "\n\n")
+        if hits.count < seen {
+            result += "\n\n(The complete result could not be saved; narrow pattern, path, or include to see more.)"
+        }
+        return clip(result)
+    }
+
+    /// todo_write：整份列表覆盖写 `Documents/todo.json`，id 按 content 保留。
+    private static func todoWrite(_ args: [String: Any]) throws -> String {
+        guard let rawTodos = args["todos"] as? [[String: Any]] else {
+            throw ToolFailure.message("todos 必须是数组，每项是 {\"content\": string, \"status\": string}")
+        }
+        let validStatuses = ["pending", "in_progress", "completed"]
+        var normalized: [(content: String, status: String)] = []
+        var seenContent = Set<String>()
+        var active = 0
+
+        for (index, item) in rawTodos.enumerated() {
+            guard let rawContent = item["content"] as? String else {
+                throw ToolFailure.message("todos[\(index)].content 必须是字符串")
+            }
+            let content = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty else {
+                throw ToolFailure.message("todos[\(index)].content 不能为空")
+            }
+            guard !seenContent.contains(content) else {
+                throw ToolFailure.message("todos[\(index)].content 重复了：\(content)")
+            }
+            seenContent.insert(content)
+            guard let status = item["status"] as? String, validStatuses.contains(status) else {
+                throw ToolFailure.message("todos[\(index)].status 只能是 pending / in_progress / completed")
+            }
+            if status == "in_progress" { active += 1 }
+            normalized.append((content, status))
+        }
+        if active > 1 {
+            throw ToolFailure.message("最多只能有一个 in_progress（现在有 \(active) 个）")
+        }
+
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let storeURL = documents.appendingPathComponent("todo.json", isDirectory: false)
+        var previousIds: [String: String] = [:]
+        if let data = try? Data(contentsOf: storeURL),
+           let list = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+            for entry in list {
+                if let content = entry["content"] as? String, let id = entry["id"] as? String {
+                    previousIds[content] = id
+                }
+            }
+        }
+
+        var output: [[String: Any]] = []
+        for item in normalized {
+            let id = previousIds[item.content] ?? ("t" + String(UUID().uuidString.prefix(8)).lowercased())
+            output.append(["id": id, "content": item.content, "status": item.status])
+        }
+        let data = try JSONSerialization.data(withJSONObject: output, options: [.prettyPrinted])
+        try data.write(to: storeURL, options: .atomic)
+
+        let pending = normalized.filter { $0.status == "pending" }.count
+        let inProgress = normalized.filter { $0.status == "in_progress" }.count
+        let completed = normalized.filter { $0.status == "completed" }.count
+        return "Updated todo list: \(pending) pending, \(inProgress) in progress, \(completed) completed."
     }
 
     private static func fileInfo(_ args: [String: Any]) throws -> String {
