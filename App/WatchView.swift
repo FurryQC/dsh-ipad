@@ -64,7 +64,7 @@ struct WatchView: View {
                 Circle()
                     .fill(config.enabled ? Theme.success : Theme.textTertiary)
                     .frame(width: 8, height: 8)
-                Text(config.enabled ? "已启用（等你在系统里开始广播）" : "未启用")
+                Text(config.enabled ? "已启用" : "未启用")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundColor(Theme.textSecondary)
                 Spacer()
@@ -88,7 +88,7 @@ struct WatchView: View {
             Text("最近一条结果")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(Theme.textTertiary)
-            Text(lastResult.isEmpty ? "还没有。开始广播后会每 \(Int(config.intervalSeconds)) 秒来一条。" : lastResult)
+            Text(lastResult.isEmpty ? "还没有" : lastResult)
                 .font(.system(size: 14))
                 .foregroundColor(Theme.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -136,10 +136,6 @@ struct WatchView: View {
                     .foregroundColor(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("读法：帧数是 0 → 广播没真正跑起来或扩展没拿到画面；帧数在涨但发送是 0 → 配置读不到（App Group）；发送在涨但没通知 → 通知权限。")
-                .font(.system(size: 11))
-                .foregroundColor(Theme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,7 +147,7 @@ struct WatchView: View {
     }
 
     private var heartbeatText: String {
-        guard diag.heartbeat > 0 else { return "还没有（扩展没写过状态）" }
+        guard diag.heartbeat > 0 else { return "还没有" }
         let at = Date(timeIntervalSince1970: diag.heartbeat)
         return relative(at)
     }
@@ -175,7 +171,7 @@ struct WatchView: View {
             Text("开始捕捉")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(Theme.textSecondary)
-            Text("点下面这个按钮 → 在系统弹层里选「DSH 屏幕识别」→ 开始直播。返回任何 App 都会继续识别。")
+            Text("选「DSH 屏幕识别」")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -186,7 +182,7 @@ struct WatchView: View {
             }
             // 点圆钮的同时把配置写进共享容器，省掉「忘了点保存」这一步。
             .simultaneousGesture(TapGesture().onEnded { save() })
-            Text("停止：从屏幕右上角红色胶囊点一下，或者回到系统控制中心停止录制。")
+            Text("右上角红条停止")
                 .font(.system(size: 11))
                 .foregroundColor(Theme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -224,7 +220,7 @@ struct WatchView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("提示词（发给模型的任务）")
+                Text("提示词")
                     .font(.system(size: 14))
                     .foregroundColor(Theme.textPrimary)
                 TextEditor(text: $config.prompt)
@@ -284,7 +280,7 @@ struct WatchView: View {
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.accent))
             }
             if savedHint {
-                Text("已保存。改完要重新开始一次广播才会生效。")
+                Text("已保存，重开广播后生效")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.textTertiary)
             }
@@ -316,7 +312,7 @@ struct WatchView: View {
         // 写完立刻按扩展那条路径读回来，把「到底写进去了没有、从哪读的」摊开。
         let check = WatchShared.loadConfigDetailed()
         if config.apiKey.isEmpty {
-            status = "还没填 API key：先回设置页填一次，再回来保存。"
+            status = "还没填 API key"
         } else if check.config.enabled {
             status = "已写入共享容器（读回来源：\(check.source)）。\(check.detail)"
         } else {
@@ -333,7 +329,7 @@ struct WatchView: View {
         case .some(true):
             return "已允许"
         case .some(false):
-            return "没开 · 结果没人看得到"
+            return "没开"
         case .none:
             return "查询中…"
         }
