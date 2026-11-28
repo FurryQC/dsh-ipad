@@ -16,7 +16,6 @@ struct ImportView: View {
                 Theme.bg.ignoresSafeArea()
                 ScrollView {
                     VStack(spacing: 16) {
-                        introSection
                         pickerSection
                         resultSection
                     }
@@ -44,25 +43,6 @@ struct ImportView: View {
             }
         }
         .navigationViewStyle(.stack)
-    }
-
-    /// 说明卡：先讲清边界，用户才不会以为导入会覆盖现有对话。
-    private var introSection: some View {
-        SettingsSection(title: "会怎么导入", note: "只新增，不动现有会话") {
-            SettingsCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("在 DeepSeek App 里「设置 → 数据导出」下载 zip，用「文件」App 存到这台 iPad 上，再点下面的按钮选它。")
-                    Text("导入的对话会作为新会话加到列表最上面，你现在已有的会话一条都不会动。")
-                    Text("只导入对话正文：图片、搜到的网页、思考过程这轮暂不导入。")
-                }
-                .font(.system(size: 13))
-                .foregroundColor(Theme.textSecondary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
     }
 
     private var pickerSection: some View {
