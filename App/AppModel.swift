@@ -55,6 +55,8 @@ final class AppModel: ObservableObject {
     }
     /// 长按消息点「选择文本」时暂存的内容，ChatCard 用一个独立 sheet 展示。
     @Published var textSelection: String?
+    /// 最近一批运行日志，设置页可以直接看（同时落盘 Documents/run.log）。
+    @Published private(set) var runLogLines: [String] = []
 
     // MARK: - 运行状态
 
@@ -544,6 +546,7 @@ final class AppModel: ObservableObject {
     }
 
     private func runLoop(sessionID: UUID, runID myID: UUID) async {
+        logRun("runLoop 进入")
         let startedAt = Date()
         var round = 0
         var finishedNaturally = false
@@ -564,6 +567,7 @@ final class AppModel: ObservableObject {
                 attempt += 1
                 do {
                     turn = try await performChat(sessionID: sessionID)
+                    logRun("请求返回：\(turn?.text.count ?? 0) 字，工具 \(turn?.toolCalls.count ?? 0) 个")
                 } catch is CancellationError {
                     return
                 } catch {
@@ -580,7 +584,7 @@ final class AppModel: ObservableObject {
                 }
             }
             guard let finished = turn else {
-                guard runID == myID else { return }
+                guard runID == myID else { logRun("循环退出：runID 已被新任务替换（旧任务静默结束）"); return }
                 appendItem(ChatItem(role: .assistant, text: describe(lastError ?? MessagesAPI.Failure(message: "未知错误")), isError: true), to: sessionID)
                 break
             }
@@ -649,7 +653,7 @@ final class AppModel: ObservableObject {
             )
         }
 
-        guard runID == myID else { return }
+        guard runID == myID else { logRun("循环退出：runID 已被新任务替换（旧任务静默结束）"); return }
         let elapsed = Date().timeIntervalSince(startedAt)
         mutate(sessionID) { $0.lastRunSeconds = elapsed }
         streamPreview = ""
@@ -681,6 +685,27 @@ final class AppModel: ObservableObject {
             return true
         default:
             return false
+        }
+    }
+
+    /// 把一轮任务的运行轨迹写进 Documents/run.log（Files App 可见），
+    /// 记录「跑到一半自己停」这种没报错的死法到底停在哪一步。
+    private func logRun(_ message: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        let line = "[\(stamp)] \(message)"
+        runLogLines.append(line)
+        if runLogLines.count > 200 { runLogLines.removeFirst(runLogLines.count - 200) }
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let url = docs.appendingPathComponent("run.log")
+        let text = line + "\n"
+        if let data = text.data(using: .utf8) {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                try? handle.close()
+            } else {
+                try? data.write(to: url)
+            }
         }
     }
 
