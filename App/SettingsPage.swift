@@ -1,59 +1,69 @@
 import SwiftUI
 import UIKit
 
-/// 设置页。自绘卡片而不是 Form —— Form 在深色壁纸上是一整片死黑，
-/// 把分组拆成悬浮的毛玻璃卡片，背景能透出来，也和聊天页同一套语言。
+// 设置页按聊天页的结构做：壁纸打底，上面浮一层玻璃卡片。
+// 不用 Form —— Form 在深色壁纸上是整片死黑，分组和行距也压不住。
+
+// MARK: - 设置首页
+
 struct SettingsPage: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var glass = GlassStore.shared
 
-    @State private var showKey = false
+    @State private var showConnection = false
+    @State private var showGlassPage = false
+    @State private var showPromptPage = false
     @State private var showWallpaper = false
     @State private var showPlugins = false
     @State private var showWatch = false
     @State private var showImport = false
     @State private var showRunLog = false
-    @State private var showCustomPrompt = false
-    @State private var customPrompt = ""
+    @State private var showCustomWallpaper = false
+    @State private var customWallpaperPrompt = ""
     @State private var mounts: [MountedFolder] = []
-    @State private var keyError: String?
-    @State private var savedHint = false
 
     var body: some View {
-        NavigationView {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-                ScrollView {
+        ZStack {
+            SettingsBackdrop()
+
+            VStack(spacing: 0) {
+                header
+
+                ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
                         overviewCard
-                        modelSection
-                        runSection
-                        appearanceSection
-                        glassSection
-                        fileSection
-                        agentSection
-                        diagnosticSection
-                        credentialSection
-                        footerSection
+                        modelCard
+                        runCard
+                        appearanceCard
+                        glassCard
+                        fileCard
+                        agentCard
+                        diagnosticCard
+                        extensionCard
+                        aboutCard
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.top, 8)
-                    .padding(.bottom, 40)
-                }
-            }
-            .navigationTitle("设置")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                        .foregroundColor(Theme.accent)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 4)
+                    .padding(.bottom, 44)
                 }
             }
         }
-        .navigationViewStyle(.stack)
-        .onAppear { mounts = MountStore.shared.mounts }
-        .onChange(of: model.mountsVersion) { _ in mounts = MountStore.shared.mounts }
+        .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $showConnection) {
+            ConnectionSettingsPage()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(isPresented: $showGlassPage) {
+            GlassSettingsPage()
+                .preferredColorScheme(.dark)
+        }
+        .fullScreenCover(isPresented: $showPromptPage) {
+            SystemPromptPage()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+        }
         .sheet(isPresented: $showWallpaper) {
             WallpaperPickerView(onCustomPrompt: { prompt in
                 showWallpaper = false
@@ -62,33 +72,32 @@ struct SettingsPage: View {
                     model.startCustomWallpaper(prompt: prompt)
                 }
             })
+            .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showPlugins) {
             NavigationView {
                 PluginListView(host: PluginHost.shared)
             }
+            .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showWatch) {
             WatchView()
+                .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showImport) {
             ImportView()
                 .environmentObject(model)
+                .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showRunLog) {
             RunLogView(model: model)
+                .preferredColorScheme(.dark)
         }
-        .alert("API key 没存上", isPresented: Binding(get: { keyError != nil }, set: { if !$0 { keyError = nil } })) {
-            Button("知道了", role: .cancel) { keyError = nil }
-        } message: {
-            Text(keyError ?? "")
-        }
-        .alert("自定义壁纸", isPresented: $showCustomPrompt) {
-            TextField("想要什么样子？比如「深空的星云，慢慢流动」", text: $customPrompt)
-            Button("取消", role: .cancel) { customPrompt = "" }
+        .alert("自定义壁纸", isPresented: $showCustomWallpaper) {
+            TextField("比如：傍晚的蓝色海面，极简", text: $customWallpaperPrompt)
+            Button("取消", role: .cancel) {}
             Button("开始生成") {
-                let prompt = customPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                customPrompt = ""
+                let prompt = customWallpaperPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !prompt.isEmpty else { return }
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 260_000_000)
@@ -96,40 +105,499 @@ struct SettingsPage: View {
                 }
             }
         } message: {
-            Text("会新开一个工作对话，让 AI 写一个单文件网页当壁纸；写完自动换上。")
+            Text("会先存成一张新壁纸，不覆盖现在的。")
+        }
+        .onAppear {
+            mounts = MountStore.shared.mounts
+        }
+        .onChange(of: model.mountsVersion) { _ in
+            mounts = MountStore.shared.mounts
         }
     }
 
-    // MARK: - 概览
+    // MARK: 顶部
+
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("设置")
+                    .font(Theme.title(28))
+                    .foregroundColor(Theme.textPrimary)
+                Text("本机执行 · 云端推理")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textTertiary)
+            }
+            Spacer(minLength: 8)
+            Button {
+                dismiss()
+            } label: {
+                Text("完成")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.bg)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Theme.accent))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+    }
+
+    // MARK: 概览
 
     private var overviewCard: some View {
-        SettingsCard {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("累计用量")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Theme.textTertiary)
-                    Text(tokenCountText(model.totalTokens))
-                        .font(.system(size: 30, weight: .semibold, design: .rounded))
-                        .foregroundColor(Theme.textPrimary)
-                    Text("token · 全部会话")
-                        .font(.system(size: 12))
-                        .foregroundColor(Theme.textTertiary)
+        SettingsCard(title: "概览", icon: "sparkles") {
+            VStack(spacing: 12) {
+                HStack(spacing: 10) {
+                    statTile(title: "累计 token", value: tokenCountText(model.totalTokens), icon: "number")
+                    statTile(title: "会话", value: "\(model.sessions.count)", icon: "bubble.left.and.bubble.right")
                 }
-                Spacer(minLength: 12)
-                VStack(alignment: .trailing, spacing: 6) {
-                    Text("本会话")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Theme.textTertiary)
-                    Text(tokenCountText(model.currentSession?.tokensTotal ?? 0))
-                        .font(.system(size: 17, weight: .semibold))
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(model.isRunning ? Theme.warning : Theme.success)
+                        .frame(width: 6, height: 6)
+                    Text(model.isRunning ? "正在跑" : "空闲")
+                        .font(.system(size: 12))
                         .foregroundColor(Theme.textSecondary)
-                    Text("\(model.sessions.count) 个会话")
-                        .font(.system(size: 12))
+                    Spacer(minLength: 8)
+                    Text(modelDisplayName)
+                        .font(.system(size: 12, design: .monospaced))
                         .foregroundColor(Theme.textTertiary)
+                        .lineLimit(1)
                 }
+
+                Button {
+                    showConnection = true
+                } label: {
+                    SettingsNavRow(title: "连接与 key", detail: "换端点、换模型、存 API key")
+                }
+                .buttonStyle(.plain)
             }
         }
+    }
+
+    private func statTile(title: String, value: String, icon: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11))
+            }
+            .foregroundColor(Theme.textTertiary)
+
+            Text(value)
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundColor(Theme.textPrimary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        )
+    }
+
+    // MARK: 模型与推理
+
+    private var modelCard: some View {
+        SettingsCard(title: "模型与推理", icon: "cpu") {
+            VStack(spacing: 0) {
+                Menu {
+                    ForEach(model.availableModels) { option in
+                        Button {
+                            model.model = option.id
+                        } label: {
+                            if model.model == option.id {
+                                Label(option.name, systemImage: "checkmark")
+                            } else {
+                                Text(option.name)
+                            }
+                        }
+                    }
+                } label: {
+                    SettingsRow(title: "模型", note: "点一下切换") {
+                        HStack(spacing: 6) {
+                            Text(modelDisplayName)
+                                .font(.system(size: 13))
+                                .foregroundColor(Theme.textSecondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(Theme.textTertiary)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                SettingsPillRow(
+                    title: "推理强度",
+                    options: MessagesAPI.efforts,
+                    selectedIndex: effortIndex
+                ) { index in
+                    model.reasoningEffort = MessagesAPI.efforts[index]
+                }
+                .padding(.vertical, 12)
+
+                SettingsDivider()
+
+                HStack(spacing: 8) {
+                    Text("模型列表")
+                        .font(.system(size: 15))
+                        .foregroundColor(Theme.textPrimary)
+                    Spacer(minLength: 8)
+                    Button {
+                        Task { await model.fetchModels() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if model.isFetchingModels {
+                                ProgressView()
+                                    .scaleEffect(0.7)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 12, weight: .semibold))
+                            }
+                            Text(model.isFetchingModels ? "刷新中" : "刷新")
+                                .font(.system(size: 13, weight: .medium))
+                        }
+                        .foregroundColor(Theme.textSecondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(model.isFetchingModels)
+                }
+                .frame(minHeight: 44)
+            }
+        }
+    }
+
+    // MARK: 运行
+
+    private var runCard: some View {
+        SettingsCard(title: "运行", icon: "bolt") {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("单次最多轮数")
+                            .font(.system(size: 15))
+                            .foregroundColor(Theme.textPrimary)
+                        Text("一次任务里模型最多跑几轮工具，4–80")
+                            .font(.system(size: 12))
+                            .foregroundColor(Theme.textTertiary)
+                            .lineSpacing(3)
+                    }
+                    Spacer(minLength: 8)
+                    Text("\(model.maxRounds)")
+                        .font(.system(size: 15))
+                        .monospacedDigit()
+                        .foregroundColor(Theme.textSecondary)
+                        .frame(width: 28, alignment: .trailing)
+                    Stepper("", value: $model.maxRounds, in: 4...80)
+                        .labelsHidden()
+                        .tint(Theme.accent)
+                }
+                .frame(minHeight: 52)
+
+                SettingsDivider()
+
+                SettingsToggleRow(
+                    title: "开跑前提醒",
+                    note: "工作模式下每次任务第一次运行时弹一次",
+                    isOn: $model.warnBeforeRun
+                )
+            }
+        }
+    }
+
+    // MARK: 外观
+
+    private var appearanceCard: some View {
+        SettingsCard(title: "外观", icon: "paintbrush") {
+            VStack(spacing: 0) {
+                SettingsSliderRow(
+                    title: "卡片不透明度",
+                    valueText: "\(Int((model.cardOpacity * 100).rounded()))%",
+                    value: Binding(
+                        get: { model.cardOpacity },
+                        set: { value in
+                            model.cardOpacity = value
+                            // 这个值不在 GlassSettings 里，手动叫醒所有玻璃面板。
+                            glass.refresh()
+                        }
+                    ),
+                    range: 0.25...1.0,
+                    step: 0.01
+                )
+
+                SettingsDivider()
+
+                Button {
+                    showWallpaper = true
+                } label: {
+                    SettingsNavRow(title: "壁纸", detail: "照片 · 视频 · 网页")
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showCustomWallpaper = true
+                } label: {
+                    SettingsNavRow(title: "生成自定义壁纸", detail: "用一句话描述，云端生成")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: 液态玻璃
+
+    private var glassCard: some View {
+        SettingsCard(title: "液态玻璃", icon: "circle.hexagongrid") {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsPillRow(
+                    options: [GlassMode.off.title, GlassMode.subtle.title, GlassMode.strong.title],
+                    selectedIndex: glassModeIndex
+                ) { index in
+                    glass.update { settings in
+                        settings.mode = GlassMode.allCases[index]
+                    }
+                }
+
+                Text(glass.settings.mode.summary)
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+
+                SettingsDivider()
+                    .padding(.vertical, 12)
+
+                Button {
+                    showGlassPage = true
+                } label: {
+                    SettingsNavRow(title: "细节调节", detail: "强度 · 厚度 · 色调")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: 文件
+
+    private var fileCard: some View {
+        SettingsCard(title: "文件与工作区", icon: "folder") {
+            VStack(spacing: 0) {
+                Button {
+                    UIPasteboard.general.string = Workspace.root.path
+                    model.toast = "路径已复制"
+                } label: {
+                    SettingsRow(title: "工作区路径", note: Workspace.root.path) {
+                        Image(systemName: "doc.on.doc")
+                            .font(.system(size: 13))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    model.pickerRequest = .folders
+                } label: {
+                    SettingsNavRow(title: "添加外部文件夹", detail: "挂载到工作区，按需读写")
+                }
+                .buttonStyle(.plain)
+
+                if !mounts.isEmpty {
+                    SettingsDivider()
+
+                    VStack(spacing: 0) {
+                        ForEach(mounts, id: \.id) { mount in
+                            HStack(spacing: 10) {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Theme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(mount.name)
+                                        .font(.system(size: 15))
+                                        .foregroundColor(Theme.textPrimary)
+                                    Text("mount:\(mount.name)/…")
+                                        .font(Theme.monoSmall)
+                                        .foregroundColor(Theme.textTertiary)
+                                }
+                                Spacer(minLength: 8)
+                                Button {
+                                    removeMount(mount)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 16))
+                                        .foregroundColor(Theme.textTertiary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .frame(minHeight: 44)
+                        }
+                    }
+                }
+
+                Text("iOS 没有 shell，App 只能读写自己沙盒里的文件。外部文件夹要你亲手授权。")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            }
+        }
+    }
+
+    // MARK: Agent 提示词
+
+    private var agentCard: some View {
+        SettingsCard(title: "Agent 提示词", icon: "text.quote") {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    showPromptPage = true
+                } label: {
+                    SettingsNavRow(
+                        title: "系统提示词",
+                        detail: overrideIsActive ? "自定义 · \(overrideCharacterCount) 字" : "内置"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Text("留空就用内置那两套（工作 / 闲聊）。自定义内容会追加在内置提示词前面；点进去能看到当前真正发出去的完整版本。")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            }
+        }
+    }
+
+    // MARK: 诊断
+
+    private var diagnosticCard: some View {
+        SettingsCard(title: "诊断", icon: "stethoscope") {
+            VStack(alignment: .leading, spacing: 0) {
+                Button {
+                    showRunLog = true
+                } label: {
+                    SettingsNavRow(title: "运行日志", detail: "\(model.runLogLines.count) 行")
+                }
+                .buttonStyle(.plain)
+
+                Text("工具调用、文件读写、失败原因都记在这里。出问题时先看它。")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            }
+        }
+    }
+
+    // MARK: 扩展
+
+    private var extensionCard: some View {
+        SettingsCard(title: "扩展与数据", icon: "square.grid.2x2") {
+            VStack(spacing: 0) {
+                Button {
+                    showPlugins = true
+                } label: {
+                    SettingsNavRow(title: "插件", detail: "\(PluginHost.shared.plugins.count) 个 .js 插件")
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showWatch = true
+                } label: {
+                    SettingsNavRow(title: "屏幕识别", detail: "把看到的画面交给模型")
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showImport = true
+                } label: {
+                    SettingsNavRow(title: "导入对话", detail: "DeepSeek 导出包 zip")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: 关于
+
+    private var aboutCard: some View {
+        SettingsCard(title: "关于", icon: "info.circle") {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 8) {
+                    Text("DSH for iPad")
+                        .font(.system(size: 15))
+                        .foregroundColor(Theme.textPrimary)
+                    Spacer(minLength: 8)
+                    Text(appVersion)
+                        .font(Theme.monoSmall)
+                        .monospacedDigit()
+                        .foregroundColor(Theme.textSecondary)
+                }
+                .frame(minHeight: 44)
+
+                SettingsDivider()
+
+                Text("模型跑在 DeepSeek 云端，工具和文件在本机执行。iOS 没有 shell，也不能读写别的 App 的私有目录。")
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+            }
+        }
+    }
+
+    // MARK: 计算属性与动作
+
+    private var modelDisplayName: String {
+        if let option = model.availableModels.first(where: { $0.id == model.model }) {
+            return option.name
+        }
+        return model.model.isEmpty ? "未选择" : model.model
+    }
+
+    private var effortIndex: Int {
+        MessagesAPI.efforts.firstIndex(of: model.reasoningEffort) ?? 1
+    }
+
+    private var glassModeIndex: Int {
+        GlassMode.allCases.firstIndex(of: glass.settings.mode) ?? 1
+    }
+
+    private var overrideIsActive: Bool {
+        !model.systemPromptOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var overrideCharacterCount: Int {
+        model.systemPromptOverride.trimmingCharacters(in: .whitespacesAndNewlines).count
+    }
+
+    private var appVersion: String {
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
     }
 
     private func tokenCountText(_ value: Int) -> String {
@@ -142,578 +610,644 @@ struct SettingsPage: View {
         return "\(value)"
     }
 
-    // MARK: - 模型与推理
+    private func removeMount(_ mount: MountedFolder) {
+        try? MountStore.shared.remove(id: mount.id)
+        mounts = MountStore.shared.mounts
+        model.mountsVersion += 1
+    }
+}
 
-    private var modelSection: some View {
-        SettingsSection(title: "模型与推理") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("模型").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                        Spacer()
-                        Menu {
-                            if model.availableModels.isEmpty {
-                                Text("点下面的按钮拉取列表")
-                            } else {
-                                ForEach(model.availableModels) { option in
-                                    Button {
-                                        model.model = option.id
-                                    } label: {
-                                        Label(option.name, systemImage: model.model == option.id ? "checkmark" : "")
-                                    }
-                                }
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(model.model)
-                                    .font(.system(size: 14, weight: .medium))
-                                Image(systemName: "chevron.up.chevron.down")
-                                    .font(.system(size: 9, weight: .semibold))
-                            }
-                            .foregroundColor(Theme.accent)
-                        }
+// MARK: - 液态玻璃设置
+
+struct GlassSettingsPage: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var glass = GlassStore.shared
+
+    private let thicknessValues: [Double] = [6, 18, 32]
+    private let tintNames: [String] = ["neutral", "blue", "warm", "cool"]
+    private let tintTitles: [String] = ["中性", "蓝", "暖", "冷"]
+
+    var body: some View {
+        ZStack {
+            SettingsBackdrop()
+
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    backButton
+                    Text("液态玻璃")
+                        .font(Theme.title(28))
+                        .foregroundColor(Theme.textPrimary)
+                    Spacer(minLength: 8)
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        previewCard
+                        modeCard
+                        tuningCard
+                        noteCard
                     }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    HStack(spacing: 8) {
-                        Text("推理").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                        Spacer()
-                        ForEach(MessagesAPI.efforts, id: \.self) { effort in
-                            Button {
-                                model.reasoningEffort = effort
-                            } label: {
-                                Text(effort)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundColor(model.reasoningEffort == effort ? Theme.accent : Theme.textSecondary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        Capsule().fill(model.reasoningEffort == effort ? Theme.accentSoft : Color.white.opacity(0.07))
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    Button {
-                        Task { await model.fetchModels() }
-                    } label: {
-                        HStack {
-                            Text("刷新模型列表").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Spacer()
-                            if model.isFetchingModels {
-                                ProgressView().scaleEffect(0.7)
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundColor(Theme.textTertiary)
-                            }
-                        }
-                        .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 44)
                 }
             }
         }
+        .preferredColorScheme(.dark)
     }
 
-    // MARK: - 运行
-
-    private var runSection: some View {
-        SettingsSection(title: "运行") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("单次最多轮数").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                        Spacer()
-                        Stepper("\(model.maxRounds)", value: $model.maxRounds, in: 4...80)
-                            .labelsHidden()
-                        Text("\(model.maxRounds)")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(Theme.textSecondary)
-                            .frame(width: 28, alignment: .trailing)
-                    }
-                    .padding(.vertical, 10)
-
-                    SettingsDivider()
-
-                    Toggle(isOn: $model.warnBeforeRun) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("开跑前提醒别切走").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Text("工作模式下每次任务第一次运行时弹一次")
-                                .font(.system(size: 12))
-                                .foregroundColor(Theme.textTertiary)
-                        }
-                    }
-                    .tint(Theme.accent)
-                    .padding(.vertical, 10)
-                }
-            }
-        }
-    }
-
-    // MARK: - 外观
-
-    private var appearanceSection: some View {
-        SettingsSection(title: "外观") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    Button {
-                        showImport = true
-                    } label: {
-                        SettingsNavRow(title: "导入 DeepSeek 对话", detail: "从 App 导出的 .zip 导入")
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("卡片不透明度").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Spacer()
-                            Text("\(Int(model.cardOpacity * 100))%")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(Theme.textSecondary)
-                        }
-                        Slider(value: $model.cardOpacity, in: 0.25...1.0)
-                            .tint(Theme.accent)
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    Button {
-                        showWallpaper = true
-                    } label: {
-                        SettingsNavRow(title: "壁纸", detail: "照片 · 视频 · 网页")
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    Button {
-                        showPlugins = true
-                    } label: {
-                        SettingsNavRow(title: "插件", detail: "\(PluginHost.shared.plugins.count) 个 .js 插件")
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    Button {
-                        customPrompt = ""
-                        showCustomPrompt = true
-                    } label: {
-                        SettingsNavRow(title: "自定义壁纸", detail: "说一句想要的样子，AI 写个网页壁纸")
-                    }
-                    .buttonStyle(.plain)
-
-                    SettingsDivider()
-
-                    Button {
-                        showWatch = true
-                    } label: {
-                        SettingsNavRow(title: "屏幕识别", detail: "直播捕捉 · 每 N 秒识别一次")
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    // MARK: - 液态玻璃
-
-    /// 面板材质的档位 + 细调。所有滑杆都把值夹在材质真正用的量程里
-    /// （tintAmount 超过 0.3 会被忽略，blur 是 ÷40 之后当不透明度用）。
-    private var glassSection: some View {
-        SettingsSection(title: "液态玻璃", note: "影响会话卡片和设置卡片的面板材质，改完立刻生效") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("档位").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                        HStack(spacing: 8) {
-                            glassPill("关", selected: glass.settings.mode == .off) {
-                                glass.update { $0.mode = .off }
-                            }
-                            glassPill("轻", selected: glass.settings.mode == .subtle) {
-                                glass.update { $0.mode = .subtle }
-                            }
-                            glassPill("强", selected: glass.settings.mode == .strong) {
-                                glass.update { $0.mode = .strong }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("强度").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Spacer()
-                            Text("\(Int(glass.settings.strength * 100))%")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(Theme.textSecondary)
-                        }
-                        Slider(value: Binding(
-                            get: { glass.settings.strength },
-                            set: { value in glass.update { $0.strength = value } }
-                        ), in: 0...1)
-                        .tint(Theme.accent)
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("色调").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                        HStack(spacing: 8) {
-                            glassPill("中性", selected: glass.settings.tint == "neutral") {
-                                glass.update { $0.tint = "neutral" }
-                            }
-                            glassPill("蓝", selected: glass.settings.tint == "blue") {
-                                glass.update { $0.tint = "blue" }
-                            }
-                            glassPill("暖", selected: glass.settings.tint == "warm") {
-                                glass.update { $0.tint = "warm" }
-                            }
-                            glassPill("冷", selected: glass.settings.tint == "cool") {
-                                glass.update { $0.tint = "cool" }
-                            }
-                        }
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("色调浓度").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Spacer()
-                            Text("\(Int(glass.settings.tintAmount * 100))%")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(Theme.textSecondary)
-                        }
-                        Slider(value: Binding(
-                            get: { glass.settings.tintAmount },
-                            set: { value in glass.update { $0.tintAmount = value } }
-                        ), in: 0...0.3)
-                        .tint(Theme.accent)
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("模糊").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Spacer()
-                            Text("\(Int(glass.settings.blur))")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundColor(Theme.textSecondary)
-                        }
-                        Slider(value: Binding(
-                            get: { glass.settings.blur },
-                            set: { value in glass.update { $0.blur = value } }
-                        ), in: 0...40)
-                        .tint(Theme.accent)
-                    }
-                    .padding(.vertical, 12)
-                }
-            }
-        }
-    }
-
-    private func glassPill(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundColor(selected ? Theme.bg : Theme.textSecondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
-                .background(Capsule().fill(selected ? Theme.accent : Color.white.opacity(0.08)))
+    private var backButton: some View {
+        Button {
+            dismiss()
+        } label: {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundColor(Theme.textPrimary)
+                .frame(width: 34, height: 34)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 文件
+    private var previewCard: some View {
+        SettingsCard(title: "实时预览", icon: "eye") {
+            GlassPreviewPanel()
+                .frame(height: 180)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
 
-    private var fileSection: some View {
-        SettingsSection(title: "文件与权限") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("工作目录").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Text("DSH/Documents/workspace")
-                                .font(.system(size: 12))
-                                .foregroundColor(Theme.textTertiary)
-                        }
-                        Spacer()
-                        Button {
-                            UIPasteboard.general.string = Workspace.root.path
-                            model.toast = "路径已复制"
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(Theme.textTertiary)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    Button {
-                        model.pickerRequest = .folders
-                    } label: {
-                        HStack {
-                            Image(systemName: "folder.badge.plus")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(Theme.accent)
-                            Text("添加外部文件夹").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Theme.textTertiary)
-                        }
-                        .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.plain)
-
-                    if mounts.isEmpty {
-                        Text("还没授权任何外部文件夹。iOS 只允许 App 访问自己沙盒里的文件，外面的目录必须由你手动选一次。")
-                            .font(.system(size: 12))
-                            .foregroundColor(Theme.textTertiary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.bottom, 12)
-                    } else {
-                        ForEach(mounts) { mount in
-                            SettingsDivider()
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(mount.name)
-                                        .font(.system(size: 14, weight: .medium))
-                                        .foregroundColor(Theme.textPrimary)
-                                    Text("mount:\(mount.name)/…")
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundColor(Theme.textTertiary)
-                                }
-                                Spacer()
-                                Button {
-                                    try? MountStore.shared.remove(id: mount.id)
-                                    mounts = MountStore.shared.mounts
-                                    model.mountsVersion += 1
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundColor(Theme.danger)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.vertical, 10)
-                        }
+    private var modeCard: some View {
+        SettingsCard(title: "档位", icon: "square.stack.3d.up") {
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsPillRow(
+                    options: GlassMode.allCases.map { $0.title },
+                    selectedIndex: modeIndex
+                ) { index in
+                    glass.update { settings in
+                        settings.mode = GlassMode.allCases[index]
                     }
                 }
+
+                Text(glass.settings.mode.summary)
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    // MARK: - Agent 能力
-
-    private var agentSection: some View {
-        SettingsSection(title: "Agent 能力", note: "留空就用内置提示词。改这里等于直接改它的行为准则") {
-            SettingsCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextEditor(text: $model.systemPromptOverride)
-                        .font(.system(size: 13))
-                        .frame(minHeight: 132)
-                        .scrollContentBackground(.hidden)
-                        .foregroundColor(Theme.textPrimary)
-                        .background(Color.clear)
-                    HStack {
-                        Text(model.systemPromptOverride.isEmpty ? "当前：内置提示词" : "当前：自定义（\(model.systemPromptOverride.count) 字）")
-                            .font(.system(size: 11))
-                            .foregroundColor(Theme.textTertiary)
-                        Spacer()
-                        if !model.systemPromptOverride.isEmpty {
-                            Button("清空") { model.systemPromptOverride = "" }
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundColor(Theme.danger)
-                        }
-                    }
-                }
-                .padding(.vertical, 10)
-            }
-        }
-    }
-
-    // MARK: - 诊断
-
-    private var diagnosticSection: some View {
-        SettingsSection(title: "诊断", note: "任务跑到一半不动时，把这里的日志复制出来就能定位") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    Button {
-                        showRunLog = true
-                    } label: {
-                        HStack(spacing: 8) {
-                            Text("查看运行日志")
-                                .font(.system(size: 15))
-                                .foregroundColor(Theme.textPrimary)
-                            Spacer()
-                            Text("\(model.runLogLines.count) 行")
-                                .font(.system(size: 12))
-                                .foregroundColor(Theme.textTertiary)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(Theme.textTertiary)
-                        }
-                        .padding(.vertical, 12)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    // MARK: - 凭据
-
-    private var credentialSection: some View {
-        SettingsSection(title: "DeepSeek") {
-            SettingsCard {
-                VStack(spacing: 0) {
-                    HStack(spacing: 8) {
-                        Group {
-                            if showKey {
-                                TextField("sk-…", text: $model.apiKey)
-                            } else {
-                                SecureField("sk-…", text: $model.apiKey)
+    private var tuningCard: some View {
+        SettingsCard(title: "细节", icon: "dial.medium") {
+            VStack(spacing: 0) {
+                SettingsSliderRow(
+                    title: "强度",
+                    valueText: "\(Int((glass.settings.strength * 100).rounded()))%",
+                    value: Binding(
+                        get: { glass.settings.strength },
+                        set: { value in
+                            glass.update { settings in
+                                settings.strength = value
                             }
                         }
-                        .font(.system(size: 14))
-                        .autocapitalization(.none)
-                        .disableAutocorrection(true)
+                    )
+                )
 
-                        Button {
-                            showKey.toggle()
-                        } label: {
-                            Image(systemName: showKey ? "eye.slash" : "eye")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(Theme.textTertiary)
-                        }
-                        .buttonStyle(.plain)
+                SettingsDivider()
+
+                SettingsPillRow(
+                    title: "材质厚度",
+                    options: ["薄", "中", "厚"],
+                    selectedIndex: thicknessIndex
+                ) { index in
+                    glass.update { settings in
+                        settings.blur = thicknessValues[index]
                     }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("接口地址").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-                        TextField("https://api.deepseek.com/anthropic", text: $model.baseURL)
-                            .font(.system(size: 13))
-                            .autocapitalization(.none)
-                            .disableAutocorrection(true)
-                            .foregroundColor(Theme.textSecondary)
-                    }
-                    .padding(.vertical, 12)
-
-                    SettingsDivider()
-
-                    Button {
-                        UserDefaults.standard.set(model.systemPromptOverride, forKey: AppModel.systemPromptKey)
-                        if Keychain.saveAPIKey(model.apiKey) {
-                            savedHint = true
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { savedHint = false }
-                        } else {
-                            keyError = "钥匙串写入失败，key 没存上。重新签名后再试。"
-                        }
-                    } label: {
-                        HStack {
-                            Text(savedHint ? "已保存" : "保存")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(savedHint ? Theme.success : Theme.accent)
-                            Spacer()
-                            Image(systemName: savedHint ? "checkmark.circle.fill" : "tray.and.arrow.down")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundColor(savedHint ? Theme.success : Theme.accent)
-                        }
-                        .padding(.vertical, 12)
-                    }
-                    .buttonStyle(.plain)
                 }
+                .padding(.vertical, 12)
+
+                SettingsDivider()
+
+                SettingsPillRow(
+                    title: "色调",
+                    options: tintTitles,
+                    selectedIndex: tintIndex
+                ) { index in
+                    glass.update { settings in
+                        settings.tint = tintNames[index]
+                    }
+                }
+                .padding(.vertical, 12)
+
+                SettingsDivider()
+
+                SettingsSliderRow(
+                    title: "染色浓度",
+                    valueText: "\(Int((glass.settings.tintAmount * 100).rounded()))%",
+                    value: Binding(
+                        get: { glass.settings.tintAmount },
+                        set: { value in
+                            glass.update { settings in
+                                settings.tintAmount = value
+                            }
+                        }
+                    ),
+                    range: 0...0.3,
+                    step: 0.01
+                )
             }
         }
     }
 
-    // MARK: - 页脚
-
-    private var footerSection: some View {
-        VStack(spacing: 6) {
-            Text("DSH for iPad · \(appVersion)")
-                .font(.system(size: 12, weight: .medium))
+    private var noteCard: some View {
+        SettingsCard(title: "它是怎么算的", icon: "info.circle") {
+            Text("系统只提供 Material 这一种真实模糊，没有可调的 UIBlurEffect 半径。「强度」同时压材质浓度和高光；「厚度」在系统的四档 Material 之间切换；「色调」只是一层很淡的染色。关档会退回不透明深色卡片。改完立刻生效，主界面的会话卡片也会跟着变。")
+                .font(.system(size: 12))
                 .foregroundColor(Theme.textTertiary)
-            Text("模型跑在 DeepSeek 云端，工具和文件在本机执行。iOS 没有 shell，也不能读写别的 App 的私有目录。")
-                .font(.system(size: 11))
-                .foregroundColor(Theme.textTertiary)
-                .multilineTextAlignment(.center)
+                .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.top, 8)
-        .padding(.horizontal, 8)
     }
 
-    private var appVersion: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(short) (\(build))"
+    private var modeIndex: Int {
+        GlassMode.allCases.firstIndex(of: glass.settings.mode) ?? 1
+    }
+
+    private var thicknessIndex: Int {
+        if glass.settings.blur < 10 { return 0 }
+        if glass.settings.blur < 22 { return 1 }
+        return 2
+    }
+
+    private var tintIndex: Int {
+        tintNames.firstIndex(of: glass.settings.tint) ?? 0
     }
 }
 
-/// 运行日志查看页：任务跑到一半不动时，用户可以复制整段日志发出来。
+/// 预览面板：故意画两团相邻色相的光斑，玻璃得有东西可折射才看得出材质。
+private struct GlassPreviewPanel: View {
+    var body: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0.05, green: 0.07, blue: 0.13),
+                    Color(red: 0.10, green: 0.07, blue: 0.17)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Circle()
+                .fill(Theme.accent.opacity(0.60))
+                .frame(width: 200, height: 200)
+                .blur(radius: 60)
+                .offset(x: -120, y: -46)
+
+            Circle()
+                .fill(Color(red: 0.38, green: 0.84, blue: 0.88).opacity(0.34))
+                .frame(width: 170, height: 170)
+                .blur(radius: 55)
+                .offset(x: 130, y: 52)
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("一块玻璃")
+                    .font(Theme.title(17))
+                    .foregroundColor(Theme.textPrimary)
+                Text("壁纸的光从面板底下透上来")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textTertiary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .dshGlass(radius: 16)
+            .padding(20)
+        }
+        .clipped()
+    }
+}
+
+// MARK: - 系统提示词
+
+struct SystemPromptPage: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var savedHint = false
+    @State private var copiedHint = false
+    @State private var resetHint = false
+
+    var body: some View {
+        ZStack {
+            SettingsBackdrop()
+
+            VStack(spacing: 0) {
+                header
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        editorCard
+                        effectiveCard
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 44)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.white.opacity(0.08)))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Text("Agent 提示词")
+                .font(Theme.title(24))
+                .foregroundColor(Theme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+
+            Spacer(minLength: 6)
+
+            Button {
+                copyPrompt()
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: copiedHint ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text(copiedHint ? "已复制" : "复制")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .foregroundColor(Theme.textPrimary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(Color.white.opacity(0.08)))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                resetPrompt()
+            } label: {
+                Text(resetHint ? "已恢复" : "恢复默认")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(overrideIsActive ? Theme.warning : Theme.textTertiary)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
+            }
+            .buttonStyle(.plain)
+            .disabled(!overrideIsActive)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+    }
+
+    private var editorCard: some View {
+        SettingsCard(title: "自定义提示词", icon: "square.and.pencil") {
+            VStack(alignment: .leading, spacing: 10) {
+                TextEditor(text: $model.systemPromptOverride)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(Theme.textPrimary)
+                    .scrollContentBackground(.hidden)
+                    .padding(10)
+                    .frame(height: 190)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.black.opacity(0.30))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+                    .disableAutocorrection(true)
+                    .autocapitalization(.none)
+
+                HStack(spacing: 8) {
+                    Text(overrideIsActive ? "\(overrideCharacterCount) 字 · 保存后下次启动还生效" : "留空 = 只用内置提示词")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        savePrompt()
+                    } label: {
+                        Text(savedHint ? "已保存" : "保存")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Theme.bg)
+                            .padding(.horizontal, 18)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(savedHint ? Theme.success : Theme.accent))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private var effectiveCard: some View {
+        SettingsCard(title: "当前生效的完整提示词", icon: "doc.plaintext") {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("\(effectivePrompt.count) 字")
+                        .font(Theme.monoSmall)
+                        .monospacedDigit()
+                        .foregroundColor(Theme.textTertiary)
+                    Spacer(minLength: 8)
+                    Text("只读 · 每次请求都用这一版")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                }
+
+                Text(effectivePrompt)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(Theme.textSecondary)
+                    .lineSpacing(3)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(Color.black.opacity(0.34))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                    )
+            }
+        }
+    }
+
+    private var effectivePrompt: String {
+        model.systemPrompt(sessionID: model.currentSessionID)
+    }
+
+    private var overrideIsActive: Bool {
+        !model.systemPromptOverride.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var overrideCharacterCount: Int {
+        model.systemPromptOverride.trimmingCharacters(in: .whitespacesAndNewlines).count
+    }
+
+    private func savePrompt() {
+        UserDefaults.standard.set(model.systemPromptOverride, forKey: AppModel.systemPromptKey)
+        savedHint = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            savedHint = false
+        }
+    }
+
+    private func copyPrompt() {
+        UIPasteboard.general.string = effectivePrompt
+        copiedHint = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            copiedHint = false
+        }
+    }
+
+    private func resetPrompt() {
+        model.systemPromptOverride = ""
+        UserDefaults.standard.removeObject(forKey: AppModel.systemPromptKey)
+        resetHint = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            resetHint = false
+        }
+    }
+}
+
+// MARK: - 连接设置
+
+struct ConnectionSettingsPage: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var showKey = false
+    @State private var savedHint = false
+    @State private var keyError: String?
+
+    var body: some View {
+        ZStack {
+            SettingsBackdrop()
+
+            VStack(spacing: 0) {
+                header
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        connectionCard
+                        keyCard
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 44)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .alert("API key 没存上", isPresented: keyErrorBinding) {
+            Button("好", role: .cancel) {
+                keyError = nil
+            }
+        } message: {
+            Text(keyError ?? "")
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(Color.white.opacity(0.08)))
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+
+            Text("连接")
+                .font(Theme.title(28))
+                .foregroundColor(Theme.textPrimary)
+            Spacer(minLength: 8)
+        }
+        .padding(.horizontal, 24)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
+    }
+
+    private var connectionCard: some View {
+        SettingsCard(title: "端点", icon: "network") {
+            VStack(spacing: 0) {
+                SettingsRow(title: "Base URL", note: "Anthropic 兼容端点，末尾不要带 /v1") {
+                    EmptyView()
+                }
+
+                TextField("https://api.deepseek.com/anthropic", text: $model.baseURL)
+                    .font(.system(size: 13, design: .monospaced))
+                    .foregroundColor(Theme.textPrimary)
+                    .keyboardType(.URL)
+                    .autocapitalization(.none)
+                    .disableAutocorrection(true)
+                    .dshFieldChrome()
+                    .padding(.vertical, 10)
+
+                Text("deepseek.com 的 token 全是小写，别写成 DeepSeek.com。")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 10)
+
+                SettingsDivider()
+
+                SettingsRow(title: "默认模型", note: "新会话默认用它，单条会话还能单独切") {
+                    Text(modelDisplayName)
+                        .font(.system(size: 13))
+                        .foregroundColor(Theme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+
+    private var keyCard: some View {
+        SettingsCard(title: "API key", icon: "key") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    if showKey {
+                        TextField("sk-…", text: $model.apiKey)
+                            .font(.system(size: 13, design: .monospaced))
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .dshFieldChrome()
+                    } else {
+                        SecureField("sk-…", text: $model.apiKey)
+                            .font(.system(size: 13, design: .monospaced))
+                            .dshFieldChrome()
+                    }
+
+                    Button {
+                        showKey.toggle()
+                    } label: {
+                        Image(systemName: showKey ? "eye.slash" : "eye")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(Theme.textSecondary)
+                            .frame(width: 38, height: 38)
+                            .background(Circle().fill(Color.white.opacity(0.07)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Text("key 存在系统钥匙串里，不写日志、不进对话。保存后立刻用于下一次请求。")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    saveConnection()
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: savedHint ? "checkmark" : "tray.and.arrow.down")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(savedHint ? "已保存" : "保存连接设置")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .foregroundColor(Theme.bg)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Capsule().fill(savedHint ? Theme.success : Theme.accent))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var modelDisplayName: String {
+        if let option = model.availableModels.first(where: { $0.id == model.model }) {
+            return option.name
+        }
+        return model.model.isEmpty ? "未选择" : model.model
+    }
+
+    private var keyErrorBinding: Binding<Bool> {
+        Binding(
+            get: { keyError != nil },
+            set: { presented in
+                if !presented { keyError = nil }
+            }
+        )
+    }
+
+    private func saveConnection() {
+        if Keychain.saveAPIKey(model.apiKey) {
+            savedHint = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                savedHint = false
+            }
+        } else {
+            keyError = "钥匙串写入失败，key 没存上。重新签名后再试。"
+        }
+    }
+}
+
+// MARK: - 运行日志
+
 struct RunLogView: View {
     @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    @State private var copied = false
 
     var body: some View {
         NavigationView {
             ZStack {
                 Theme.bg.ignoresSafeArea()
+
                 ScrollView {
-                    Text(model.runLogLines.isEmpty ? "还没有运行日志。跑一次任务再回来。" : model.runLogLines.joined(separator: "\n"))
+                    Text(model.runLogLines.isEmpty ? "还没有日志。" : model.runLogLines.joined(separator: "\n"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(Theme.textSecondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
                         .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
                 }
             }
             .navigationTitle("运行日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("关闭") { dismiss() }
-                        .foregroundColor(Theme.accent)
+                    Button("关闭") {
+                        dismiss()
+                    }
                 }
-                ToolbarItemGroup(placement: .navigationBarTrailing) {
-                    Button(copied ? "已复制" : "复制全部") {
-                        UIPasteboard.general.string = model.runLogLines.joined(separator: "\n")
-                        copied = true
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    HStack(spacing: 12) {
+                        Button("复制全部") {
+                            UIPasteboard.general.string = model.runLogLines.joined(separator: "\n")
+                        }
+                        Button("清空") {
+                            model.clearRunLog()
+                        }
                     }
-                    .foregroundColor(Theme.accent)
-                    Button("清空") {
-                        model.clearRunLog()
-                        copied = false
-                    }
-                    .foregroundColor(Theme.danger)
                 }
             }
         }
@@ -721,13 +1255,96 @@ struct RunLogView: View {
     }
 }
 
+// MARK: - 设置页背景
+
+/// 设置页是 fullScreenCover，不能复用主界面的 WallpaperBackground ——
+/// 那会再起一份视频 / 网页渲染层。这里只画一张静态底：
+/// 有静态壁纸就模糊铺上去，是视频或网页壁纸就退回渐变 + 两团光。
+private struct SettingsBackdrop: View {
+    @ObservedObject private var store = WallpaperStore.shared
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                Theme.bg
+
+                if !store.settings.hasVideo && !store.settings.hasHTML, let image = store.image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .blur(radius: max(16, min(40, store.settings.blur * 2)))
+                        .overlay(
+                            Theme.bg.opacity(min(0.75, max(0.45, store.settings.dim + 0.2)))
+                        )
+                } else {
+                    Theme.bgGradient
+
+                    Circle()
+                        .fill(Theme.accent.opacity(0.28))
+                        .frame(width: geo.size.width * 0.8, height: geo.size.width * 0.8)
+                        .blur(radius: 110)
+                        .offset(x: -geo.size.width * 0.28, y: -geo.size.height * 0.22)
+
+                    Circle()
+                        .fill(Color(red: 0.38, green: 0.84, blue: 0.88).opacity(0.14))
+                        .frame(width: geo.size.width * 0.6, height: geo.size.width * 0.6)
+                        .blur(radius: 100)
+                        .offset(x: geo.size.width * 0.32, y: geo.size.height * 0.24)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+    }
+}
+
 // MARK: - 卡片与行
 
-/// 分组标题 + 卡片。标题放外面，卡片之间才有呼吸。
+/// 设置卡片。ImportView 也在用：默认没有标题，内容原样放进来。
+struct SettingsCard<Content: View>: View {
+    private let title: String?
+    private let icon: String?
+    private let content: Content
+
+    init(title: String? = nil, icon: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.icon = icon
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let title = title {
+                HStack(spacing: 8) {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Theme.textSecondary)
+                    Spacer(minLength: 8)
+                    if let icon = icon {
+                        Image(systemName: icon)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(Theme.textTertiary)
+                    }
+                }
+                .padding(.bottom, 12)
+            }
+
+            content
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .dshGlass(radius: 24)
+    }
+}
+
+/// 旧设置页遗留的分组标题，ImportView 还在用。保持签名不变。
 struct SettingsSection<Content: View>: View {
-    let title: String
-    let note: String?
-    let content: Content
+    private let title: String
+    private let note: String?
+    private let content: Content
 
     init(title: String, note: String? = nil, @ViewBuilder content: () -> Content) {
         self.title = title
@@ -737,73 +1354,198 @@ struct SettingsSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.textSecondary)
-                if let note {
+                if let note = note {
                     Text(note)
                         .font(.system(size: 11))
                         .foregroundColor(Theme.textTertiary)
-                        .lineLimit(1)
                 }
-                Spacer()
             }
-            .padding(.leading, 4)
+            .padding(.horizontal, 4)
+
             content
         }
-    }
-}
-
-/// 毛玻璃卡片。比 Form 的 section 圆角更大、更薄，壁纸能透上来。
-struct SettingsCard<Content: View>: View {
-    let content: Content
-
-    init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 2)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(.ultraThinMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-        )
     }
 }
 
 struct SettingsDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color.white.opacity(0.07))
+            .fill(Color.white.opacity(0.06))
             .frame(height: 1)
     }
 }
 
-/// 右侧带 chevron 的跳转行，和普通设置行保持同一高度节奏。
 struct SettingsNavRow: View {
     let title: String
-    let detail: String?
+    var detail: String? = nil
 
     var body: some View {
-        HStack {
-            Text(title).font(.system(size: 15)).foregroundColor(Theme.textPrimary)
-            Spacer()
-            if let detail {
-                Text(detail).font(.system(size: 12)).foregroundColor(Theme.textTertiary)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.textPrimary)
+                if let detail = detail {
+                    Text(detail)
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.textTertiary)
+                        .lineSpacing(3)
+                        .multilineTextAlignment(.leading)
+                }
             }
+            Spacer(minLength: 8)
             Image(systemName: "chevron.right")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(Theme.textTertiary)
         }
-        .padding(.vertical, 12)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+}
+
+struct SettingsRow<Trailing: View>: View {
+    private let title: String
+    private let note: String?
+    private let trailing: Trailing
+
+    init(title: String, note: String? = nil, @ViewBuilder trailing: () -> Trailing) {
+        self.title = title
+        self.note = note
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.textPrimary)
+                if let note = note {
+                    Text(note)
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.textTertiary)
+                        .lineSpacing(3)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            Spacer(minLength: 8)
+            trailing
+        }
+        .frame(minHeight: 44)
+        .padding(.vertical, 2)
+    }
+}
+
+struct SettingsToggleRow: View {
+    let title: String
+    var note: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.textPrimary)
+                if let note = note {
+                    Text(note)
+                        .font(.system(size: 12))
+                        .foregroundColor(Theme.textTertiary)
+                        .lineSpacing(3)
+                }
+            }
+            Spacer(minLength: 8)
+            Toggle("", isOn: $isOn)
+                .labelsHidden()
+                .tint(Theme.accent)
+        }
+        .frame(minHeight: 44)
+    }
+}
+
+struct SettingsSliderRow: View {
+    let title: String
+    let valueText: String
+    @Binding var value: Double
+    var range: ClosedRange<Double> = 0...1
+    var step: Double = 0.01
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.textPrimary)
+                Spacer(minLength: 8)
+                Text(valueText)
+                    .font(.system(size: 13))
+                    .monospacedDigit()
+                    .foregroundColor(Theme.textSecondary)
+            }
+            .frame(minHeight: 30)
+
+            Slider(value: $value, in: range, step: step)
+                .tint(Theme.accent)
+                .padding(.top, 2)
+        }
+        .frame(minHeight: 44)
+        .padding(.vertical, 4)
+    }
+}
+
+/// 胶囊选项行。title 可以不给，直接嵌在卡片里当一排开关。
+struct SettingsPillRow: View {
+    private let title: String?
+    private let options: [String]
+    private let selectedIndex: Int
+    private let onSelect: (Int) -> Void
+
+    init(
+        title: String? = nil,
+        options: [String],
+        selectedIndex: Int,
+        onSelect: @escaping (Int) -> Void
+    ) {
+        self.title = title
+        self.options = options
+        self.selectedIndex = selectedIndex
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let title = title {
+                Text(title)
+                    .font(.system(size: 15))
+                    .foregroundColor(Theme.textPrimary)
+            }
+
+            HStack(spacing: 8) {
+                ForEach(options.indices, id: \.self) { index in
+                    Button {
+                        onSelect(index)
+                    } label: {
+                        Text(options[index])
+                            .font(.system(size: 13, weight: index == selectedIndex ? .semibold : .regular))
+                            .foregroundColor(index == selectedIndex ? Theme.bg : Theme.textSecondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(
+                                Capsule().fill(
+                                    index == selectedIndex
+                                        ? Theme.accent
+                                        : Color.white.opacity(0.07)
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .frame(minHeight: 44)
     }
 }
