@@ -2,8 +2,9 @@ name: DSH
 
 options:
   bundleIdPrefix: com.dsh
+  # 液态玻璃用 SwiftUI 的 layerEffect（iOS 17），主 target 和扩展都得跟着抬。
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 
 targets:
@@ -15,6 +16,11 @@ targets:
         excludes:
           - Info.plist
           - DSH.entitlements
+          # .metal 单独加回来并强制走 Compile Sources：XcodeGen 有时把 .metal 归到
+          # Copy Bundle Resources，那样不会生成 default.metallib，ShaderLibrary 运行时找不到函数。
+          - Design/LiquidGlass.metal
+      - path: App/Design/LiquidGlass.metal
+        buildPhase: sources
       - path: Shared
     dependencies:
       - target: DSHBroadcast
@@ -25,11 +31,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dsh.qc
         PRODUCT_NAME: DSH
         # Version name is chosen by the user for every delivery; build number matches it.
-        MARKETING_VERSION: "b39"
-        CURRENT_PROJECT_VERSION: "39"
+        MARKETING_VERSION: "b40"
+        CURRENT_PROJECT_VERSION: "40"
         TARGETED_DEVICE_FAMILY: "2"
         SWIFT_VERSION: "5.0"
-        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Quotes matter: bare NO is a YAML 1.1 boolean and XcodeGen writes false/0.
         CODE_SIGNING_ALLOWED: "NO"
@@ -55,10 +61,10 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dsh.qc.broadcast
         PRODUCT_NAME: DSHBroadcast
-        MARKETING_VERSION: "b39"
-        CURRENT_PROJECT_VERSION: "39"
+        MARKETING_VERSION: "b40"
+        CURRENT_PROJECT_VERSION: "40"
         SWIFT_VERSION: "5.0"
-        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         INFOPLIST_FILE: BroadcastExtension/Info.plist
         GENERATE_INFOPLIST_FILE: "NO"
         CODE_SIGNING_ALLOWED: "NO"
