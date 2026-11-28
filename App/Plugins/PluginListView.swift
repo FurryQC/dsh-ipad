@@ -23,25 +23,14 @@ struct PluginListView: View {
                 Button(action: { copyPath() }) {
                     Label(hasCopiedPath ? "已拷贝路径" : "拷贝插件目录路径", systemImage: "doc.on.doc")
                 }
-                Text("在「文件」App 里进入「我的 iPad › 本应用 › plugins」放 .js 插件，或者点右上角 + 直接导入。")
-                    .font(.footnote)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text("插件目录")
             }
 
             Section {
                 if host.plugins.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("还没有插件")
-                            .foregroundColor(.secondary)
-                        Text("把 .js 插件文件放进上面的目录，或者点右上角 + 导入，再点刷新。")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.vertical, 6)
+                    Text("还没有插件")
+                        .foregroundColor(.secondary)
                 } else {
                     ForEach(host.plugins) { plugin in
                         PluginRow(plugin: plugin, host: host)
@@ -50,9 +39,6 @@ struct PluginListView: View {
                 }
             } header: {
                 Text("已加载插件")
-            } footer: {
-                Text("插件工具只在开启后才会出现在对话可用工具里；改完文件点右上角刷新重新加载。")
-                    .font(.footnote)
             }
         }
         .listStyle(.insetGrouped)
