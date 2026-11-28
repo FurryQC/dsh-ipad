@@ -980,8 +980,8 @@ final class AppModel: ObservableObject {
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode == .chat
         if isChat {
             guard chatWebEnabled else { return [] }
-            let webSpecs = BuiltinTools.specs.filter { $0.function.name == "web_search" }
-                + Tools.specs.filter { $0.function.name == "web_fetch" }
+            var webSpecs = BuiltinTools.specs.filter { $0.function.name == "web_search" }
+            webSpecs += Tools.specs.filter { $0.function.name == "web_fetch" }
             return webSpecs.map { toolPayload($0) } + browserToolPayloads()
         }
         let specs = Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs
@@ -1146,14 +1146,14 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func systemPrompt(sessionID: UUID) -> String {
+    func systemPrompt(sessionID: UUID) -> String {
         let base = basePrompt(sessionID: sessionID)
         let override = systemPromptOverride.trimmingCharacters(in: .whitespacesAndNewlines)
         if override.isEmpty { return base }
         return override + "\n\n" + base
     }
 
-    private func basePrompt(sessionID: UUID) -> String {
+    func basePrompt(sessionID: UUID) -> String {
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode != .work
         if isChat {
             let webLine: String
