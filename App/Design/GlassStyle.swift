@@ -353,7 +353,7 @@ struct DshGlass: ViewModifier {
 
     @ViewBuilder
     private func liquidSurface(_ content: Content) -> some View {
-        if settings.mode == .off || !LiquidGlassCard.isAvailable {
+        if settings.mode == .off || !LiquidGlassCard<EmptyView>.isAvailable {
             // 关档就是一块不透明面板；iOS 17 以下没有 layerEffect，也只能退回材质。
             content.background(
                 GlassBackdrop(
