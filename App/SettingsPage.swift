@@ -620,7 +620,7 @@ struct GlassSettingsPage: View {
 
     private var previewCard: some View {
         SettingsCard(title: "实时预览", icon: "eye") {
-            GlassPreviewPanel()
+            GlassPreviewPanel(texture: LiquidGlassPreviewTexture.shared)
                 .frame(height: 180)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
@@ -671,6 +671,51 @@ struct GlassSettingsPage: View {
                         set: { value in
                             glass.update { settings in
                                 settings.strength = value
+                            }
+                        }
+                    )
+                )
+
+                SettingsDivider()
+
+                SettingsSliderRow(
+                    title: "折射",
+                    valueText: "\(Int((glass.settings.refraction * 100).rounded()))%",
+                    value: Binding(
+                        get: { glass.settings.refraction },
+                        set: { value in
+                            glass.update { settings in
+                                settings.refraction = value
+                            }
+                        }
+                    )
+                )
+
+                SettingsDivider()
+
+                SettingsSliderRow(
+                    title: "色散",
+                    valueText: "\(Int((glass.settings.dispersion * 100).rounded()))%",
+                    value: Binding(
+                        get: { glass.settings.dispersion },
+                        set: { value in
+                            glass.update { settings in
+                                settings.dispersion = value
+                            }
+                        }
+                    )
+                )
+
+                SettingsDivider()
+
+                SettingsSliderRow(
+                    title: "噪点",
+                    valueText: "\(Int((glass.settings.noise * 100).rounded()))%",
+                    value: Binding(
+                        get: { glass.settings.noise },
+                        set: { value in
+                            glass.update { settings in
+                                settings.noise = value
                             }
                         }
                     )
@@ -743,6 +788,9 @@ struct GlassSettingsPage: View {
 
 /// 预览面板：故意画两团相邻色相的光斑，玻璃得有东西可折射才看得出材质。
 private struct GlassPreviewPanel: View {
+    /// 预览卡的折射源，见 LiquidGlassPreviewTexture。
+    let texture: UIImage?
+
     var body: some View {
         ZStack {
             LinearGradient(
@@ -776,9 +824,80 @@ private struct GlassPreviewPanel: View {
             }
             .frame(width: 120, height: 72)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .dshGlass(radius: 14)
+            .dshGlass(radius: 14, image: texture)
         }
         .clipped()
+    }
+}
+
+/// 预览卡的折射源。
+///
+/// 设置页背后没有真壁纸，玻璃拿不到背景图时折射只能归零 —— 折射滑杆拖了没反应，又成假玻璃了。
+/// 这里用 CoreGraphics 画一张和预览面板同款的渐变 + 光斑，专门喂给预览卡。
+private enum LiquidGlassPreviewTexture {
+    /// 只画一次：滑杆每次变化都重画一张位图没必要。
+    static let shared: UIImage? = make()
+
+    private static func make() -> UIImage? {
+        let width = 360
+        let height = 180
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let ctx = CGContext(data: nil,
+                                  width: width,
+                                  height: height,
+                                  bitsPerComponent: 8,
+                                  bytesPerRow: 0,
+                                  space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        let rect = CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height))
+        ctx.clip(to: rect)
+
+        let top = color(0.05, 0.07, 0.13, 1.0, space)
+        let bottom = color(0.10, 0.07, 0.17, 1.0, space)
+        if let gradient = CGGradient(colorsSpace: space, colors: [top, bottom] as CFArray, locations: [0, 1]) {
+            ctx.drawLinearGradient(gradient,
+                                   start: CGPoint(x: 0, y: rect.height),
+                                   end: CGPoint(x: rect.width, y: 0),
+                                   options: [])
+        }
+
+        drawBlob(ctx, center: CGPoint(x: 96, y: 118), radius: 104, red: 0.42, green: 0.55, blue: 1.0, alpha: 0.60, space: space)
+        drawBlob(ctx, center: CGPoint(x: 268, y: 64), radius: 88, red: 0.38, green: 0.84, blue: 0.88, alpha: 0.34, space: space)
+
+        guard let cgImage = ctx.makeImage() else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    private static func drawBlob(_ ctx: CGContext,
+                                 center: CGPoint,
+                                 radius: CGFloat,
+                                 red: CGFloat,
+                                 green: CGFloat,
+                                 blue: CGFloat,
+                                 alpha: CGFloat,
+                                 space: CGColorSpace) {
+        // 外圈用同色的 alpha=0，别用透明黑 —— 那会在光斑边缘压出一圈脏灰。
+        let core = color(red, green, blue, alpha, space)
+        let edge = color(red, green, blue, 0.0, space)
+        guard let gradient = CGGradient(colorsSpace: space, colors: [core, edge] as CFArray, locations: [0, 1]) else {
+            return
+        }
+        ctx.drawRadialGradient(gradient,
+                               startCenter: center,
+                               startRadius: 0,
+                               endCenter: center,
+                               endRadius: radius,
+                               options: [])
+    }
+
+    private static func color(_ red: CGFloat,
+                              _ green: CGFloat,
+                              _ blue: CGFloat,
+                              _ alpha: CGFloat,
+                              _ space: CGColorSpace) -> CGColor {
+        CGColor(colorSpace: space, components: [red, green, blue, alpha]) ?? CGColor(gray: 0, alpha: alpha)
     }
 }
 
