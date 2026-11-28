@@ -245,7 +245,7 @@ final class AppModel: ObservableObject {
 
         \(trimmed)
 
-        请用 write_file 在工作目录根下写一个单文件 HTML，路径固定为 wallpaper.html。硬性要求：
+        请用 write 在工作目录根下写一个单文件 HTML，路径固定为 wallpaper.html。硬性要求：
         - 单文件自包含：CSS/JS 全部内联，不引用任何外部网络资源（不要 CDN、不要外链图片/字体）。
         - 铺满整个屏幕：html、body 设 margin:0;padding:0;width:100%;height:100%;overflow:hidden；画面要适配任意宽高比，不能出现滚动条。
         - 按深色底设计，主体不要居中挤满（App 会在上面盖半透明面板，边缘留一点呼吸空间）。
@@ -980,9 +980,8 @@ final class AppModel: ObservableObject {
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode == .chat
         if isChat {
             guard chatWebEnabled else { return [] }
-            let webSpecs = BuiltinTools.specs.filter {
-                $0.function.name == "web_search" || $0.function.name == "read_webpage"
-            }
+            let webSpecs = BuiltinTools.specs.filter { $0.function.name == "web_search" }
+                + Tools.specs.filter { $0.function.name == "web_fetch" }
             return webSpecs.map { toolPayload($0) } + browserToolPayloads()
         }
         let specs = Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs
@@ -1124,12 +1123,12 @@ final class AppModel: ObservableObject {
     /// 文件类附件塞不进图片块，只能把「在哪儿、多大」写进文本，让模型自己用工具去读。
     private func fileAttachmentNote(_ ref: AttachmentRef) -> String {
         if let local = mirrorAttachment(ref) {
-            return "（用户上传了文件：\(ref.fileName)，\(ref.byteCount) 字节，已复制到工作目录 \(local)，可以用 read_file 读。）"
+            return "（用户上传了文件：\(ref.fileName)，\(ref.byteCount) 字节，已复制到工作目录 \(local)，可以用 read 读。）"
         }
         return "（用户上传了文件：\(ref.fileName)，\(ref.byteCount) 字节，但复制到工作目录失败，读不到内容。）"
     }
 
-    /// 工具只能访问工作目录与挂载目录，所以把附件副本放进 workspace/attachments 才能被 read_file 读到。
+    /// 工具只能访问工作目录与挂载目录，所以把附件副本放进 workspace/attachments 才能被 read 读到。
     private func mirrorAttachment(_ ref: AttachmentRef) -> String? {
         guard ref.kind == .file else { return nil }
         let manager = FileManager.default
@@ -1159,7 +1158,7 @@ final class AppModel: ObservableObject {
         if isChat {
             let webLine: String
             if chatWebEnabled {
-                webLine = "「联网」开关现在是开着的：可以直接用 web_search 搜网页、read_webpage 读网页正文，也可以用 browser_open 把网址打开到内置浏览器、再用 browser_read 读当前页面的正文。"
+                webLine = "「联网」开关现在是开着的：可以直接用 web_search 搜网页、web_fetch 读网页正文，也可以用 browser_open 把网址打开到内置浏览器、再用 browser_read 读当前页面的正文。"
             } else {
                 webLine = "「联网」开关现在是关着的：这一轮没有联网工具。用户让你查资料、看网页时，提醒他点输入框旁边那个地球按钮把「联网」打开，然后再发一次。"
             }
@@ -1220,18 +1219,18 @@ final class AppModel: ObservableObject {
         - 文件路径相对工作目录，也可以用 mount:<名字>/... 访问用户授权过的文件夹。
         \(mountLine)
         - Documents 之外的沙盒路径、系统目录、别的 App 的私有目录通常会被 iOS 拒绝。真被拒绝时工具会返回「错误：…」，这时再告诉用户这个位置改不了，并建议在设置里用「添加外部文件夹」授权一个可写目录。不要拿「可能没权限」当理由提前拒绝干活。
-        - 这台设备上没有 shell、没有 git、没有编译器，也不能起子进程 —— 这不是权限问题，是根本没有这种能力：要算东西用 run_js，要取网页用 fetch_url。
+        - 这台设备上没有 shell、没有 git、没有编译器，也不能起子进程 —— 这不是权限问题，是根本没有这种能力：要算东西用 run_js，要取网页用 web_fetch。
 
-        可用工具：list_dir / read_file / write_file / edit_file / make_dir / delete_path / move_path / copy_path / search_files / file_info / fetch_url / run_js / now / make_pptx / make_docx / web_search / read_webpage / write_code_file / browser_open / browser_read / open_url / app_config / open_settings。
+        可用工具：list_dir / read / write / edit / glob / grep / make_dir / delete_path / move_path / copy_path / file_info / web_fetch / todo_write / run_js / now / make_pptx / make_docx / web_search / write_code_file / browser_open / browser_read / open_url / app_config / open_settings。
 
         除了读写文件，你还能：
-        - 内置工具（工作模式一直可用，不用开联网开关）：make_pptx 生成 .pptx、make_docx 生成 .docx，两个都能直接用 Office 打开；web_search 联网搜索；read_webpage 读网页正文；write_code_file 把代码写成文件。
+        - 内置工具（工作模式一直可用，不用开联网开关）：make_pptx 生成 .pptx、make_docx 生成 .docx，两个都能直接用 Office 打开；web_search 联网搜索（queries 数组，1~4 条查询合并结果）；web_fetch 读网页正文；write_code_file 把代码写成文件。
         - 内置浏览器：browser_open(url) 把网址打开到内置浏览器给用户看，browser_read() 读内置浏览器当前页面的正文；用户说「打开这个链接看看」「这页写了什么」就用它们。
         - open_url：在设备上打开网页或别的 App（https://…、shortcuts://、safari://、maps:// 等），用户说「帮我打开 X」就直接调。
         - app_config：读取或修改这个 App 自己的设置 —— model（模型名）、effort（推理等级）、base_url（接口地址）、card_opacity（卡片不透明度）、max_rounds（轮数上限）、warn_before_run（开跑提醒）、system_prompt（系统提示词）。用户说「换个模型」「把界面调透一点」「以后回答简短点」这类要求，直接改设置，不要让用户自己去翻菜单。
         - open_settings：打开系统设置（section 可选 General / STORAGE / PRIVACY / NOTIFICATIONS）。卸载 App、改通知、改隐私授权这类 App 内做不到的事，先调它把用户带过去，再给具体路径。
 
-        改文件先用 read_file 看原文，再用 edit_file 按原文替换；整篇重写才用 write_file。找不到东西就用 search_files 搜。
+        改文件先用 read 看原文，再用 edit 按原文替换（old_string / new_string）；整篇重写才用 write。按文件名找路径用 glob，按内容搜用 grep，两者都可以用 path 限定目录。多步任务先用 todo_write 记下步骤：todos 是完整列表，每项含 content 和 status（pending / in_progress / completed），同一时间只留一项 in_progress，做完一项就更新。
 
         行为准则：
         - 回答用中文，直接给结论和步骤，不要客套。
