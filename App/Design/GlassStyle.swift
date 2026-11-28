@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 液态玻璃的档位。off 退回不透明深色卡片，still 保留卡片轮廓和阴影。
 enum GlassMode: String, CaseIterable, Codable {
@@ -21,9 +22,9 @@ enum GlassMode: String, CaseIterable, Codable {
         case .off:
             return "不透明深色卡片，不画材质。壁纸完全挡在面板后面。"
         case .subtle:
-            return "薄材质加一道斜向高光，壁纸透上来但内容照样读得清。"
+            return "薄玻璃：边缘只有很轻的折射，靠高光和亮边把轮廓提起来，壁纸透上来但内容照样读得清。"
         case .strong:
-            return "材质更浓，亮边和外发光更明显，像一块厚玻璃。"
+            return "厚玻璃：折射和色散更重，亮边和外发光更明显，像一块压在壁纸上的厚玻璃。"
         }
     }
 }
@@ -42,9 +43,15 @@ struct GlassSettings: Codable, Equatable {
     var tint: String = "neutral"
     /// 染色浓度 0...0.3。玻璃可以有颜色，但不能盖住壁纸。
     var tintAmount: Double = 0.06
-    /// 材质厚度档位 0...40（6 薄 / 18 中 / 32 厚）。只用来挑 Material 档位，
-    /// 不是真实模糊半径：0~10 用 ultraThin，10~22 用 thin，22~32 用 regular，再往上用 thick。
+    /// 材质厚度档位 0...40（6 薄 / 18 中 / 32 厚）。legacy 风格用它挑 Material 档位；
+    /// 液态玻璃用它决定预模糊半径和折射带的厚度。不是系统模糊的精确半径 —— SwiftUI 不开放那个参数。
     var blur: Double = 18
+    /// 折射强度 0...1：边缘把背景往里弯多少。真液态玻璃的核心参数，0 就只剩高光。
+    var refraction: Double = 0.55
+    /// 色散 0...1：RGB 三通道错开多少，边缘会有一圈很淡的彩虹边。
+    var dispersion: Double = 0.45
+    /// 噪点 0...1：磨砂颗粒。0 是抛光玻璃，1 是明显的砂面。
+    var noise: Double = 0.22
 
     init() {}
 
@@ -75,7 +82,7 @@ struct GlassSettings: Codable, Equatable {
     /// 风格说明，放在二选一下面。
     var styleSummary: String {
         if isLiquid {
-            return "液态玻璃：材质按厚度挑档，带斜向高光、渐变亮边和色边，下面这些参数都能调。"
+            return "液态玻璃：Metal 对着壁纸做边缘折射和色散，再叠高光、亮边、内阴影和噪点，下面这些参数都能调。"
         }
         return "模糊：一块薄材质加一道白边，就是最早的观感。只有「卡片不透明度」影响它，没有其它参数。"
     }
@@ -87,6 +94,9 @@ struct GlassSettings: Codable, Equatable {
         case tint
         case tintAmount
         case blur
+        case refraction
+        case dispersion
+        case noise
     }
 
     /// 早期版本没有这块设置。缺的字段补默认值，升级后不能因为解码失败退回默认值。
@@ -99,6 +109,10 @@ struct GlassSettings: Codable, Equatable {
         tint = try container.decodeIfPresent(String.self, forKey: .tint) ?? "neutral"
         tintAmount = try container.decodeIfPresent(Double.self, forKey: .tintAmount) ?? 0.06
         blur = try container.decodeIfPresent(Double.self, forKey: .blur) ?? 18
+        // b39 才有的三个参数。旧存档没有它们，补默认值就行。
+        refraction = try container.decodeIfPresent(Double.self, forKey: .refraction) ?? 0.55
+        dispersion = try container.decodeIfPresent(Double.self, forKey: .dispersion) ?? 0.45
+        noise = try container.decodeIfPresent(Double.self, forKey: .noise) ?? 0.22
     }
 }
 
@@ -262,13 +276,22 @@ private struct GlassBackdrop: View {
 /// legacy 是薄材质整块压 opacity，liquid 是材质按卡片值收浓再叠高光。
 struct DshGlass: ViewModifier {
     @ObservedObject private var store: GlassStore
+    /// 液态玻璃要折射的就是这张壁纸，壁纸换了面板得跟着换。
+    @ObservedObject private var wallpaper: WallpaperStore
     /// 只用来在 UserDefaults 里的值变化时叫醒重绘，实际取值见 cardOpacity。
     @AppStorage("dsh.cardOpacity") private var storedCardOpacity: Double = 0.72
     private let radius: CGFloat
+    /// 折射源的覆盖值。设置页预览没有真壁纸，会传一张自己画的纹理进来。
+    private let image: UIImage?
 
-    init(radius: CGFloat = 26, store: GlassStore = GlassStore.shared) {
+    init(radius: CGFloat = 26,
+         image: UIImage? = nil,
+         store: GlassStore = GlassStore.shared,
+         wallpaper: WallpaperStore = WallpaperStore.shared) {
         _store = ObservedObject(wrappedValue: store)
+        _wallpaper = ObservedObject(wrappedValue: wallpaper)
         self.radius = radius
+        self.image = image
     }
 
     private var settings: GlassSettings { store.settings }
@@ -309,16 +332,9 @@ struct DshGlass: ViewModifier {
             .shadow(color: Color.black.opacity(0.38), radius: 22, x: 0, y: 10)
     }
 
-    /// 新液态玻璃：材质按厚度挑档，叠染色、斜向高光和渐变亮边，strong 档再加色边和外发光。
+    /// 新液态玻璃：真折射走 LiquidGlassCard（Metal 位移 + 色散），关档或系统不满足时退回材质背板。
     private func liquid(_ content: Content) -> some View {
-        content
-            .background(
-                GlassBackdrop(
-                    settings: settings,
-                    radius: radius,
-                    cardOpacity: cardOpacity
-                )
-            )
+        liquidSurface(content)
             .shadow(
                 color: Color.black.opacity(settings.mode == .off ? 0.30 : 0.34),
                 radius: settings.mode == .off ? 14 : 20,
@@ -334,12 +350,56 @@ struct DshGlass: ViewModifier {
                 y: 0
             )
     }
+
+    @ViewBuilder
+    private func liquidSurface(_ content: Content) -> some View {
+        if settings.mode == .off || !LiquidGlassCard.isAvailable {
+            // 关档就是一块不透明面板；iOS 17 以下没有 layerEffect，也只能退回材质。
+            content.background(
+                GlassBackdrop(
+                    settings: settings,
+                    radius: radius,
+                    cardOpacity: cardOpacity
+                )
+            )
+        } else {
+            LiquidGlassCard(
+                image: image ?? wallpaper.image,
+                radius: radius,
+                tint: settings.tintColor,
+                tintAmount: settings.tintAmount,
+                refraction: settings.refraction,
+                dispersion: settings.dispersion,
+                blur: settings.blur,
+                noise: settings.noise,
+                strength: glassStrength,
+                // 卡片不透明度从「整块材质压暗」改成「背板透一点」：玻璃太透会和背后的
+                // 真壁纸叠出重影，所以最低只压到 0.55。
+                opacity: 0.55 + 0.45 * cardOpacity
+            ) {
+                content
+            }
+        }
+    }
+
+    /// 档位影响的不只是材质浓度：强档的高光更亮、折射带也更实。
+    private var glassStrength: Double {
+        switch settings.mode {
+        case .off:
+            return 0
+        case .subtle:
+            return 0.55 + 0.35 * strength
+        case .strong:
+            return 0.85 + 0.15 * strength
+        }
+    }
 }
 
 extension View {
     /// 给内容垫一块卡片背板，按玻璃设置里的风格走模糊或液态玻璃。
     /// radius 跟着内容的圆角走，边缘才对得上。
-    func dshGlass(radius: CGFloat = 26) -> some View {
-        modifier(DshGlass(radius: radius))
+    /// image 是折射源，只有设置页预览这种没有真壁纸的地方才传。
+    func dshGlass(radius: CGFloat = 26, image: UIImage? = nil) -> some View {
+        modifier(DshGlass(radius: radius, image: image))
     }
 }
