@@ -31,7 +31,7 @@ struct SettingsPage: View {
                 header
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 12) {
                         overviewCard
                         modelCard
                         runCard
@@ -43,9 +43,8 @@ struct SettingsPage: View {
                         extensionCard
                         aboutCard
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 4)
-                    .padding(.bottom, 44)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 40)
                 }
             }
         }
@@ -133,9 +132,11 @@ struct SettingsPage: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+        // 标题底下只垫一层很淡的竖向渐变，让字在亮壁纸上也不糊；不用玻璃块。
+        .background(SettingsHeaderScrim())
     }
 
     // MARK: 概览
@@ -580,12 +581,13 @@ struct GlassSettingsPage: View {
                         .foregroundColor(Theme.textPrimary)
                     Spacer(minLength: 8)
                 }
-                .padding(.horizontal, 24)
-                .padding(.top, 18)
-                .padding(.bottom, 14)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+                .background(SettingsHeaderScrim())
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 12) {
                         previewCard
                         styleCard
                         // 档位和细节只属于液态玻璃；模糊风格没有这些参数，整段收起来。
@@ -594,8 +596,8 @@ struct GlassSettingsPage: View {
                             tuningCard
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 44)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 40)
                 }
             }
         }
@@ -798,12 +800,12 @@ struct SystemPromptPage: View {
                 header
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 12) {
                         editorCard
                         effectiveCard
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 44)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 40)
                 }
             }
         }
@@ -862,9 +864,10 @@ struct SystemPromptPage: View {
             .buttonStyle(.plain)
             .disabled(!overrideIsActive)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+        .background(SettingsHeaderScrim())
     }
 
     private var editorCard: some View {
@@ -993,12 +996,12 @@ struct ConnectionSettingsPage: View {
                 header
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
+                    VStack(spacing: 12) {
                         connectionCard
                         keyCard
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 44)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 40)
                 }
             }
         }
@@ -1031,9 +1034,10 @@ struct ConnectionSettingsPage: View {
                 .foregroundColor(Theme.textPrimary)
             Spacer(minLength: 8)
         }
-        .padding(.horizontal, 24)
-        .padding(.top, 18)
-        .padding(.bottom, 14)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+        .background(SettingsHeaderScrim())
     }
 
     private var connectionCard: some View {
@@ -1185,9 +1189,23 @@ struct RunLogView: View {
 
 // MARK: - 设置页背景
 
+/// 标题区可读性：只垫一层很淡的竖向渐变，不是玻璃块，也不糊背景。
+private struct SettingsHeaderScrim: View {
+    var body: some View {
+        LinearGradient(
+            colors: [Theme.bg.opacity(0.55), Theme.bg.opacity(0.0)],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+    }
+}
+
 /// 设置页是 fullScreenCover，不能复用主界面的 WallpaperBackground ——
 /// 那会再起一份视频 / 网页渲染层。这里只画一张静态底：
-/// 有静态壁纸就模糊铺上去，是视频或网页壁纸就退回渐变 + 两团光。
+/// 有静态壁纸就按主界面同一套几何参数铺上去（缩放/位移/模糊/压暗都跟壁纸设置走），
+/// 是视频或网页壁纸就退回渐变 + 两团光。
+///
+/// 不要在整页上再叠大半径模糊：卡片之间的留白一旦跟着糊，整页就读成一大块毛玻璃了。
 private struct SettingsBackdrop: View {
     @ObservedObject private var store = WallpaperStore.shared
 
@@ -1201,11 +1219,15 @@ private struct SettingsBackdrop: View {
                         .resizable()
                         .scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                        .blur(radius: max(16, min(40, store.settings.blur * 2)))
-                        .overlay(
-                            Theme.bg.opacity(min(0.75, max(0.45, store.settings.dim + 0.2)))
+                        .scaleEffect(CGFloat(store.settings.scale))
+                        .offset(
+                            x: CGFloat(store.settings.offsetX) * geo.size.width * 0.5,
+                            y: CGFloat(store.settings.offsetY) * geo.size.height * 0.5
                         )
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .clipped()
+                        .blur(radius: CGFloat(store.settings.blur))
+                        .overlay(Color.black.opacity(store.settings.dim))
                 } else {
                     Theme.bgGradient
 
@@ -1262,9 +1284,9 @@ struct SettingsCard<Content: View>: View {
 
             content
         }
-        .padding(16)
+        .padding(15)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .dshGlass(radius: 24)
+        .dshGlass(radius: 22)
     }
 }
 
