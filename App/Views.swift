@@ -61,6 +61,7 @@ struct RootView: View {
             }
             .onAppear { wallpaper.load() }
             .onChange(of: scenePhase) { phase in
+                wallpaper.setActive(phase == .active)
                 switch phase {
                 case .active: model.handleScenePhase(.active)
                 case .inactive: model.handleScenePhase(.inactive)
@@ -132,7 +133,8 @@ struct SidebarCard: View {
                 .padding(.bottom, 12)
             }
         }
-        .floatingPanel()
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .dshGlass()
         .alert("重命名对话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("对话名", text: $renameText)
             Button("保存") {
@@ -305,6 +307,7 @@ struct ChatCard: View {
     @Binding var showSidebar: Bool
 
     @State private var showSettings = false
+    @State private var showBrowser = false
     @State private var draft = ""
     @State private var showAttachPanel = false
     /// 用户自己往上翻时停掉自动跟随；新消息、重新发送、点「回到底部」再打开。
@@ -321,13 +324,36 @@ struct ChatCard: View {
             messageList
             composer
         }
-        .floatingPanel()
-        .sheet(isPresented: $showSettings) {
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .dshGlass()
+        .fullScreenCover(isPresented: $showSettings) {
             SettingsPage().environmentObject(model)
+        }
+        .fullScreenCover(isPresented: $showBrowser) {
+            BrowserView()
         }
         .sheet(isPresented: $showAttachPanel) {
             AttachmentPanel()
                 .environmentObject(model)
+        }
+        // 长按消息选「选择文本」：内容暂存在 model 里，用独立 sheet 展示，方便手动拖选、复制。
+        .sheet(isPresented: Binding(
+            get: { model.textSelection != nil },
+            set: { if !$0 { model.textSelection = nil } }
+        )) {
+            NavigationView {
+                ScrollView {
+                    Text(model.textSelection ?? "")
+                        .textSelection(.enabled)
+                        .padding()
+                }
+                .navigationTitle("选择文本")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { model.textSelection = nil }
+                    }
+                }
+            }
         }
         // 长按用户消息点「修改」：把原文塞回输入框。
         .onChange(of: model.draftInjection) { value in
@@ -413,6 +439,7 @@ struct ChatCard: View {
             effortMenu
             Spacer(minLength: 0)
             tokenBadge
+            iconButton("safari") { showBrowser = true }
             iconButton("gearshape") { showSettings = true }
         }
         .padding(.horizontal, 14)
@@ -754,6 +781,25 @@ struct ChatCard: View {
                         .background(Circle().fill(Color.white.opacity(0.12)))
                 }
                 .disabled(model.isRunning)
+                if mode == .chat {
+                    Button {
+                        model.chatWebEnabled.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "globe")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("联网")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundColor(model.chatWebEnabled ? Theme.accent : Theme.textSecondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(model.chatWebEnabled ? Theme.accent.opacity(0.16) : Color.white.opacity(0.08))
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
                 if model.isRunning {
                     HStack(spacing: 5) {
                         Image(systemName: "bolt.fill").font(.system(size: 9, weight: .semibold))
@@ -849,6 +895,11 @@ struct MessageRow: View {
                 } label: {
                     Label("复制", systemImage: "doc.on.doc")
                 }
+                Button {
+                    model.textSelection = item.text
+                } label: {
+                    Label("选择文本", systemImage: "text.cursor")
+                }
             }
         }
     }
@@ -876,6 +927,11 @@ struct MessageRow: View {
                 model.toast = "已复制"
             } label: {
                 Label("复制", systemImage: "doc.on.doc")
+            }
+            Button {
+                model.textSelection = item.text
+            } label: {
+                Label("选择文本", systemImage: "text.cursor")
             }
             Button {
                 model.regenerateLastReply()
@@ -1449,9 +1505,26 @@ struct ToolChip: View {
 struct ToolCard: View {
     let item: ChatItem
     @State private var expanded = false
+    /// 工具结果里出现 html 路径时，用这个 sheet 展示预览。
+    @State private var showHTMLPreview = false
 
     private var color: Color { item.isError ? Theme.danger : Theme.textSecondary }
     private var title: String { item.toolName ?? "工具结果" }
+
+    /// 从工具输出里挑出第一个 `attachments/xxx.html` 或 `workspace/xxx.html`。
+    /// 只做字面扫描，挑不到就返回 nil —— 界面上连按钮都不会出现。
+    private var previewHTMLPath: String? {
+        let separators = CharacterSet(charactersIn: " \n\t\r\"'`()<>[]{}，。、；：！？")
+        for raw in item.text.components(separatedBy: separators) {
+            let token = raw.trimmingCharacters(in: CharacterSet(charactersIn: ".,;:!?，。；：！？"))
+            let lower = token.lowercased()
+            guard lower.hasSuffix(".html") else { continue }
+            if lower.hasPrefix("attachments/") { return token }
+            // 工作目录本身就叫 workspace，模型偶尔会把这段前缀也写进来，去掉再交给解析。
+            if lower.hasPrefix("workspace/") { return String(token.dropFirst("workspace/".count)) }
+        }
+        return nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1488,6 +1561,24 @@ struct ToolCard: View {
                         .padding(12)
                 }
                 .frame(maxHeight: 280)
+                if previewHTMLPath != nil {
+                    Divider().overlay(Color.white.opacity(0.08))
+                    Button {
+                        showHTMLPreview = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "doc.text.magnifyingglass")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("预览 HTML")
+                                .font(.system(size: 11, weight: .semibold))
+                            Spacer(minLength: 0)
+                        }
+                        .foregroundColor(Theme.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .background(
@@ -1499,6 +1590,11 @@ struct ToolCard: View {
                 .strokeBorder(item.isError ? Theme.danger.opacity(0.35) : Color.white.opacity(0.07),
                               lineWidth: 1)
         )
+        .sheet(isPresented: $showHTMLPreview) {
+            if let path = previewHTMLPath {
+                HTMLPreviewSheet(path: path)
+            }
+        }
     }
 
     private var firstLine: String {
