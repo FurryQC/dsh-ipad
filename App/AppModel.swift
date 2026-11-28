@@ -267,7 +267,8 @@ final class AppModel: ObservableObject {
     }
 
     /// 切换当前会话的模式。运行中不改，免得同一轮里规则前后不一致。
-    func setMode(_ mode: SessionMode) {        guard !isRunning else { return }
+    func setMode(_ mode: SessionMode) {
+        guard !isRunning else { return }
         mutate(currentSessionID) { session in
             guard session.mode != mode else { return }
             session.mode = mode
@@ -583,26 +584,24 @@ final class AppModel: ObservableObject {
                 appendItem(ChatItem(role: .assistant, text: describe(lastError ?? MessagesAPI.Failure(message: "未知错误")), isError: true), to: sessionID)
                 break
             }
-            turn = finished
-
             let assistantItem = ChatItem(
                 role: .assistant,
-                text: turn.text,
-                toolCalls: turn.toolCalls,
-                reasoning: turn.reasoning.isEmpty ? nil : turn.reasoning,
-                reasoningSignature: turn.signature.isEmpty ? nil : turn.signature
+                text: finished.text,
+                toolCalls: finished.toolCalls,
+                reasoning: finished.reasoning.isEmpty ? nil : finished.reasoning,
+                reasoningSignature: finished.signature.isEmpty ? nil : finished.signature
             )
             appendItem(assistantItem, to: sessionID)
             streamPreview = ""
-            recordTokens(input: turn.inputTokens, output: turn.outputTokens, sessionID: sessionID)
+            recordTokens(input: finished.inputTokens, output: finished.outputTokens, sessionID: sessionID)
 
-            if turn.toolCalls.isEmpty {
+            if finished.toolCalls.isEmpty {
                 finishedNaturally = true
                 break
             }
 
             var returned: Set<String> = []
-            for call in turn.toolCalls {
+            for call in finished.toolCalls {
                 if !isRunning || runID != myID { break }
                 statusLine = "正在执行 \(call.name)…"
                 let output = await executeTool(name: call.name, arguments: call.arguments)
@@ -620,7 +619,7 @@ final class AppModel: ObservableObject {
             }
 
             if !isRunning || runID != myID {
-                let missing = turn.toolCalls.filter { !returned.contains($0.id) }
+                let missing = finished.toolCalls.filter { !returned.contains($0.id) }
                 if !missing.isEmpty {
                     for call in missing {
                         appendItem(
@@ -1326,7 +1325,8 @@ final class AppModel: ObservableObject {
         UserDefaults.standard.set(totalTokens, forKey: Keys.totalTokens)
     }
 
-    private func mutate(_ sessionID: UUID, _ body: (inout ChatSession) -> Void) {        guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
+    private func mutate(_ sessionID: UUID, _ body: (inout ChatSession) -> Void) {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
         body(&sessions[index])
         sessions[index].updatedAt = Date()
         save()
