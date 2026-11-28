@@ -104,8 +104,6 @@ struct SettingsPage: View {
                     model.startCustomWallpaper(prompt: prompt)
                 }
             }
-        } message: {
-            Text("会先存成一张新壁纸，不覆盖现在的。")
         }
         .onAppear {
             mounts = MountStore.shared.mounts
@@ -119,14 +117,9 @@ struct SettingsPage: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("设置")
-                    .font(Theme.title(28))
-                    .foregroundColor(Theme.textPrimary)
-                Text("本机执行 · 云端推理")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.textTertiary)
-            }
+            Text("设置")
+                .font(Theme.title(28))
+                .foregroundColor(Theme.textPrimary)
             Spacer(minLength: 8)
             Button {
                 dismiss()
@@ -172,7 +165,7 @@ struct SettingsPage: View {
                 Button {
                     showConnection = true
                 } label: {
-                    SettingsNavRow(title: "连接与 key", detail: "换端点、换模型、存 API key")
+                    SettingsNavRow(title: "连接与 key")
                 }
                 .buttonStyle(.plain)
             }
@@ -220,7 +213,7 @@ struct SettingsPage: View {
                         }
                     }
                 } label: {
-                    SettingsRow(title: "模型", note: "点一下切换") {
+                    SettingsRow(title: "模型") {
                         HStack(spacing: 6) {
                             Text(modelDisplayName)
                                 .font(.system(size: 13))
@@ -285,15 +278,9 @@ struct SettingsPage: View {
         SettingsCard(title: "运行", icon: "bolt") {
             VStack(spacing: 0) {
                 HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("单次最多轮数")
-                            .font(.system(size: 15))
-                            .foregroundColor(Theme.textPrimary)
-                        Text("一次任务里模型最多跑几轮工具，4–80")
-                            .font(.system(size: 12))
-                            .foregroundColor(Theme.textTertiary)
-                            .lineSpacing(3)
-                    }
+                    Text("单次最多轮数")
+                        .font(.system(size: 15))
+                        .foregroundColor(Theme.textPrimary)
                     Spacer(minLength: 8)
                     Text("\(model.maxRounds)")
                         .font(.system(size: 15))
@@ -305,14 +292,6 @@ struct SettingsPage: View {
                         .tint(Theme.accent)
                 }
                 .frame(minHeight: 52)
-
-                SettingsDivider()
-
-                SettingsToggleRow(
-                    title: "开跑前提醒",
-                    note: "工作模式下每次任务第一次运行时弹一次",
-                    isOn: $model.warnBeforeRun
-                )
             }
         }
     }
@@ -342,7 +321,7 @@ struct SettingsPage: View {
                 Button {
                     showWallpaper = true
                 } label: {
-                    SettingsNavRow(title: "壁纸", detail: "照片 · 视频 · 网页")
+                    SettingsNavRow(title: "壁纸")
                 }
                 .buttonStyle(.plain)
 
@@ -351,7 +330,7 @@ struct SettingsPage: View {
                 Button {
                     showCustomWallpaper = true
                 } label: {
-                    SettingsNavRow(title: "生成自定义壁纸", detail: "用一句话描述，云端生成")
+                    SettingsNavRow(title: "生成自定义壁纸")
                 }
                 .buttonStyle(.plain)
             }
@@ -372,23 +351,13 @@ struct SettingsPage: View {
                     }
                 }
 
-                Text(glass.settings.styleSummary)
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
-
                 SettingsDivider()
                     .padding(.vertical, 12)
 
                 Button {
                     showGlassPage = true
                 } label: {
-                    SettingsNavRow(
-                        title: "玻璃设置",
-                        detail: glass.settings.isLiquid ? "预览 · 强度 · 厚度 · 色调" : "预览与风格切换"
-                    )
+                    SettingsNavRow(title: "玻璃设置")
                 }
                 .buttonStyle(.plain)
             }
@@ -417,7 +386,7 @@ struct SettingsPage: View {
                 Button {
                     model.pickerRequest = .folders
                 } label: {
-                    SettingsNavRow(title: "添加外部文件夹", detail: "挂载到工作区，按需读写")
+                    SettingsNavRow(title: "添加外部文件夹")
                 }
                 .buttonStyle(.plain)
 
@@ -453,12 +422,6 @@ struct SettingsPage: View {
                     }
                 }
 
-                Text("iOS 没有 shell，App 只能读写自己沙盒里的文件。外部文件夹要你亲手授权。")
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
             }
         }
     }
@@ -471,19 +434,10 @@ struct SettingsPage: View {
                 Button {
                     showPromptPage = true
                 } label: {
-                    SettingsNavRow(
-                        title: "系统提示词",
-                        detail: overrideIsActive ? "自定义 · \(overrideCharacterCount) 字" : "内置"
-                    )
+                    SettingsNavRow(title: "系统提示词")
                 }
                 .buttonStyle(.plain)
 
-                Text("留空就用内置那两套（工作 / 闲聊）。自定义内容会追加在内置提示词前面；点进去能看到当前真正发出去的完整版本。")
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
             }
         }
     }
@@ -496,16 +450,9 @@ struct SettingsPage: View {
                 Button {
                     showRunLog = true
                 } label: {
-                    SettingsNavRow(title: "运行日志", detail: "\(model.runLogLines.count) 行")
+                    SettingsNavRow(title: "运行日志", trailingDetail: "\(model.runLogLines.count) 行")
                 }
                 .buttonStyle(.plain)
-
-                Text("工具调用、文件读写、失败原因都记在这里。出问题时先看它。")
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
             }
         }
     }
@@ -527,7 +474,7 @@ struct SettingsPage: View {
                 Button {
                     showWatch = true
                 } label: {
-                    SettingsNavRow(title: "屏幕识别", detail: "把看到的画面交给模型")
+                    SettingsNavRow(title: "屏幕识别")
                 }
                 .buttonStyle(.plain)
 
@@ -559,15 +506,6 @@ struct SettingsPage: View {
                         .foregroundColor(Theme.textSecondary)
                 }
                 .frame(minHeight: 44)
-
-                SettingsDivider()
-
-                Text("模型跑在 DeepSeek 云端，工具和文件在本机执行。iOS 没有 shell，也不能读写别的 App 的私有目录。")
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 12)
             }
         }
     }
@@ -655,7 +593,6 @@ struct GlassSettingsPage: View {
                             modeCard
                             tuningCard
                         }
-                        noteCard
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 44)
@@ -699,11 +636,7 @@ struct GlassSettingsPage: View {
                     }
                 }
 
-                Text(glass.settings.styleSummary)
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+
             }
         }
     }
@@ -720,11 +653,7 @@ struct GlassSettingsPage: View {
                     }
                 }
 
-                Text(glass.settings.mode.summary)
-                    .font(.system(size: 12))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
+
             }
         }
     }
@@ -788,16 +717,6 @@ struct GlassSettingsPage: View {
                     step: 0.01
                 )
             }
-        }
-    }
-
-    private var noteCard: some View {
-        SettingsCard(title: "它是怎么算的", icon: "info.circle") {
-            Text("「模糊」是系统 Material 做的一层背景模糊，加一道白边，只有「卡片不透明度」能调 —— 那一行在设置首页的「外观」里。\n\n「液态玻璃」沿用四层渲染：强度同时压材质浓度和高光，厚度在系统四档 Material 之间切换，色调是一层很淡的染色。系统没有可调的 UIBlurEffect 半径，所以「厚度」只是换档。\n\n改完立刻生效，设置页和主界面的卡片会一起变。")
-                .font(.system(size: 12))
-                .foregroundColor(Theme.textTertiary)
-                .lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -969,12 +888,6 @@ struct SystemPromptPage: View {
                     .autocapitalization(.none)
 
                 HStack(spacing: 8) {
-                    Text(overrideIsActive ? "\(overrideCharacterCount) 字 · 保存后下次启动还生效" : "留空 = 只用内置提示词")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.textTertiary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-
                     Spacer(minLength: 6)
 
                     Button {
@@ -1002,9 +915,6 @@ struct SystemPromptPage: View {
                         .monospacedDigit()
                         .foregroundColor(Theme.textTertiary)
                     Spacer(minLength: 8)
-                    Text("只读 · 每次请求都用这一版")
-                        .font(.system(size: 11))
-                        .foregroundColor(Theme.textTertiary)
                 }
 
                 Text(effectivePrompt)
@@ -1129,7 +1039,7 @@ struct ConnectionSettingsPage: View {
     private var connectionCard: some View {
         SettingsCard(title: "端点", icon: "network") {
             VStack(spacing: 0) {
-                SettingsRow(title: "Base URL", note: "Anthropic 兼容端点，末尾不要带 /v1") {
+                SettingsRow(title: "Base URL") {
                     EmptyView()
                 }
 
@@ -1142,15 +1052,9 @@ struct ConnectionSettingsPage: View {
                     .dshFieldChrome()
                     .padding(.vertical, 10)
 
-                Text("deepseek.com 的 token 全是小写，别写成 DeepSeek.com。")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.textTertiary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.bottom, 10)
-
                 SettingsDivider()
 
-                SettingsRow(title: "默认模型", note: "新会话默认用它，单条会话还能单独切") {
+                SettingsRow(title: "默认模型") {
                     Text(modelDisplayName)
                         .font(.system(size: 13))
                         .foregroundColor(Theme.textSecondary)
@@ -1187,12 +1091,6 @@ struct ConnectionSettingsPage: View {
                     }
                     .buttonStyle(.plain)
                 }
-
-                Text("key 存在系统钥匙串里，不写日志、不进对话。保存后立刻用于下一次请求。")
-                    .font(.system(size: 11))
-                    .foregroundColor(Theme.textTertiary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 Button {
                     saveConnection()
@@ -1412,6 +1310,7 @@ struct SettingsDivider: View {
 struct SettingsNavRow: View {
     let title: String
     var detail: String? = nil
+    var trailingDetail: String? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1428,6 +1327,11 @@ struct SettingsNavRow: View {
                 }
             }
             Spacer(minLength: 8)
+            if let trailingDetail = trailingDetail {
+                Text(trailingDetail)
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+            }
             Image(systemName: "chevron.right")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundColor(Theme.textTertiary)
