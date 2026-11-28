@@ -440,12 +440,6 @@ final class AppModel: ObservableObject {
         }
         queuedAttachments = attachments
         pendingAttachments = []
-        if currentSession?.mode == .work, warnBeforeRun, !warnedThisLaunch {
-            runLog("send: 等用户确认「别切走」")
-            pendingPrompt = text
-            showSwitchWarning = true
-            return
-        }
         startRun(prompt: text, appendUserMessage: true)
     }
 
