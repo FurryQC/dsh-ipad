@@ -6,6 +6,7 @@ import UIKit
 struct SettingsPage: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var glass = GlassStore.shared
 
     @State private var showKey = false
     @State private var showWallpaper = false
@@ -28,6 +29,7 @@ struct SettingsPage: View {
                         modelSection
                         runSection
                         appearanceSection
+                        glassSection
                         fileSection
                         agentSection
                         credentialSection
@@ -317,6 +319,121 @@ struct SettingsPage: View {
                 }
             }
         }
+    }
+
+    // MARK: - 液态玻璃
+
+    /// 面板材质的档位 + 细调。所有滑杆都把值夹在材质真正用的量程里
+    /// （tintAmount 超过 0.3 会被忽略，blur 是 ÷40 之后当不透明度用）。
+    private var glassSection: some View {
+        SettingsSection(title: "液态玻璃", note: "影响会话卡片和设置卡片的面板材质，改完立刻生效") {
+            SettingsCard {
+                VStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("档位").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
+                        HStack(spacing: 8) {
+                            glassPill("关", selected: glass.settings.mode == .off) {
+                                glass.update { $0.mode = .off }
+                            }
+                            glassPill("轻", selected: glass.settings.mode == .subtle) {
+                                glass.update { $0.mode = .subtle }
+                            }
+                            glassPill("强", selected: glass.settings.mode == .strong) {
+                                glass.update { $0.mode = .strong }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 12)
+
+                    SettingsDivider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("强度").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
+                            Spacer()
+                            Text("\(Int(glass.settings.strength * 100))%")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(Theme.textSecondary)
+                        }
+                        Slider(value: Binding(
+                            get: { glass.settings.strength },
+                            set: { value in glass.update { $0.strength = value } }
+                        ), in: 0...1)
+                        .tint(Theme.accent)
+                    }
+                    .padding(.vertical, 12)
+
+                    SettingsDivider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("色调").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
+                        HStack(spacing: 8) {
+                            glassPill("中性", selected: glass.settings.tint == "neutral") {
+                                glass.update { $0.tint = "neutral" }
+                            }
+                            glassPill("蓝", selected: glass.settings.tint == "blue") {
+                                glass.update { $0.tint = "blue" }
+                            }
+                            glassPill("暖", selected: glass.settings.tint == "warm") {
+                                glass.update { $0.tint = "warm" }
+                            }
+                            glassPill("冷", selected: glass.settings.tint == "cool") {
+                                glass.update { $0.tint = "cool" }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 12)
+
+                    SettingsDivider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("色调浓度").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
+                            Spacer()
+                            Text("\(Int(glass.settings.tintAmount * 100))%")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(Theme.textSecondary)
+                        }
+                        Slider(value: Binding(
+                            get: { glass.settings.tintAmount },
+                            set: { value in glass.update { $0.tintAmount = value } }
+                        ), in: 0...0.3)
+                        .tint(Theme.accent)
+                    }
+                    .padding(.vertical, 12)
+
+                    SettingsDivider()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("模糊").font(.system(size: 15)).foregroundColor(Theme.textPrimary)
+                            Spacer()
+                            Text("\(Int(glass.settings.blur))")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundColor(Theme.textSecondary)
+                        }
+                        Slider(value: Binding(
+                            get: { glass.settings.blur },
+                            set: { value in glass.update { $0.blur = value } }
+                        ), in: 0...40)
+                        .tint(Theme.accent)
+                    }
+                    .padding(.vertical, 12)
+                }
+            }
+        }
+    }
+
+    private func glassPill(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundColor(selected ? Theme.bg : Theme.textSecondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(selected ? Theme.accent : Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - 文件
