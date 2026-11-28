@@ -30,7 +30,10 @@ enum GlassMode: String, CaseIterable, Codable {
 
 /// 玻璃面板的可调参数。改这里会落 UserDefaults，所有 dshGlass 面板立刻跟着变。
 struct GlassSettings: Codable, Equatable {
-    /// 档位。
+    /// 玻璃风格："legacy" 是最早那版模糊；"liquid" 是新的液态玻璃。
+    /// 存字符串，缺字段或非法值都按 legacy 处理，升级后不会突然变成另一种观感。
+    var style: String = "legacy"
+    /// 档位。只对 liquid 生效。
     var mode: GlassMode = .subtle
     /// 精细强度 0...1：同时压材质浓度和高光浓度。
     /// 注意：这是模拟值，不是 UIBlurEffect 的真实半径 —— SwiftUI 不开放那个参数。
@@ -66,7 +69,19 @@ struct GlassSettings: Codable, Equatable {
         return "厚"
     }
 
+    /// 是否使用新液态玻璃。未知值一律按老的模糊处理。
+    var isLiquid: Bool { style == "liquid" }
+
+    /// 风格说明，放在二选一下面。
+    var styleSummary: String {
+        if isLiquid {
+            return "液态玻璃：材质按厚度挑档，带斜向高光、渐变亮边和色边，下面这些参数都能调。"
+        }
+        return "模糊：一块薄材质加一道白边，就是最早的观感。只有「卡片不透明度」影响它，没有其它参数。"
+    }
+
     private enum CodingKeys: String, CodingKey {
+        case style
         case mode
         case strength
         case tint
@@ -77,6 +92,8 @@ struct GlassSettings: Codable, Equatable {
     /// 早期版本没有这块设置。缺的字段补默认值，升级后不能因为解码失败退回默认值。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        let rawStyle = try container.decodeIfPresent(String.self, forKey: .style)
+        style = rawStyle == "liquid" ? "liquid" : "legacy"
         mode = try container.decodeIfPresent(GlassMode.self, forKey: .mode) ?? .subtle
         strength = try container.decodeIfPresent(Double.self, forKey: .strength) ?? 0.85
         tint = try container.decodeIfPresent(String.self, forKey: .tint) ?? "neutral"
@@ -124,7 +141,7 @@ final class GlassStore: ObservableObject {
     }
 }
 
-/// 玻璃背板，从下到上四层：
+/// 液态玻璃背板，从下到上四层（legacy 风格不走这里）：
 /// 1. Material —— 系统提供的真实背景模糊，厚度按 settings.blur 挑档；
 /// 2. 染色 —— tintColor 的极淡一层，给面板冷暖；
 /// 3. 斜向高光 —— 左上亮、右下几乎没有，是"玻璃"读起来的关键；
@@ -241,11 +258,12 @@ private struct GlassBackdrop: View {
     }
 }
 
-/// 液态玻璃。所有参数在 GlassStore 里，运行时改立刻生效；
-/// 卡片总不透明度读 AppStorage（和 AppModel 的 "dsh.cardOpacity" 同一个键）。
+/// 卡片背板。两条分支共用同一个「卡片不透明度」：
+/// legacy 是薄材质整块压 opacity，liquid 是材质按卡片值收浓再叠高光。
 struct DshGlass: ViewModifier {
     @ObservedObject private var store: GlassStore
-    @AppStorage("dsh.cardOpacity") private var cardOpacity: Double = 0.72
+    /// 只用来在 UserDefaults 里的值变化时叫醒重绘，实际取值见 cardOpacity。
+    @AppStorage("dsh.cardOpacity") private var storedCardOpacity: Double = 0.72
     private let radius: CGFloat
 
     init(radius: CGFloat = 26, store: GlassStore = GlassStore.shared) {
@@ -253,30 +271,65 @@ struct DshGlass: ViewModifier {
         self.radius = radius
     }
 
+    private var settings: GlassSettings { store.settings }
+
     private var strength: Double {
-        min(1, max(0, store.settings.strength))
+        min(1, max(0, settings.strength))
+    }
+
+    /// 设置页同页拖着滑杆时，@AppStorage 在 fullScreenCover 里不保证同一帧把新值送进 body；
+    /// 每次重绘直接从 defaults 取一次，拿到的就是刚写进去的值。
+    private var cardOpacity: Double {
+        let raw = UserDefaults.standard.object(forKey: "dsh.cardOpacity") as? Double
+        return min(1, max(0.15, raw ?? storedCardOpacity))
     }
 
     func body(content: Content) -> some View {
+        Group {
+            if settings.isLiquid {
+                liquid(content)
+            } else {
+                legacy(content)
+            }
+        }
+    }
+
+    /// 最早的模糊卡片：整块 ultraThinMaterial 压卡片不透明度，白描边和阴影固定，不做高光。
+    private func legacy(_ content: Content) -> some View {
+        content
+            .background(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .opacity(cardOpacity)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.38), radius: 22, x: 0, y: 10)
+    }
+
+    /// 新液态玻璃：材质按厚度挑档，叠染色、斜向高光和渐变亮边，strong 档再加色边和外发光。
+    private func liquid(_ content: Content) -> some View {
         content
             .background(
                 GlassBackdrop(
-                    settings: store.settings,
+                    settings: settings,
                     radius: radius,
                     cardOpacity: cardOpacity
                 )
             )
             .shadow(
-                color: Color.black.opacity(store.settings.mode == .off ? 0.30 : 0.34),
-                radius: store.settings.mode == .off ? 14 : 20,
+                color: Color.black.opacity(settings.mode == .off ? 0.30 : 0.34),
+                radius: settings.mode == .off ? 14 : 20,
                 x: 0,
-                y: store.settings.mode == .off ? 6 : 9
+                y: settings.mode == .off ? 6 : 9
             )
             .shadow(
-                color: store.settings.mode == .strong
-                    ? store.settings.tintColor.opacity(0.20 * strength)
+                color: settings.mode == .strong
+                    ? settings.tintColor.opacity(0.20 * strength)
                     : Color.clear,
-                radius: store.settings.mode == .strong ? 24 : 0,
+                radius: settings.mode == .strong ? 24 : 0,
                 x: 0,
                 y: 0
             )
@@ -284,7 +337,8 @@ struct DshGlass: ViewModifier {
 }
 
 extension View {
-    /// 给内容垫一块液态玻璃面板。radius 跟着内容的圆角走，边缘才对得上。
+    /// 给内容垫一块卡片背板，按玻璃设置里的风格走模糊或液态玻璃。
+    /// radius 跟着内容的圆角走，边缘才对得上。
     func dshGlass(radius: CGFloat = 26) -> some View {
         modifier(DshGlass(radius: radius))
     }
