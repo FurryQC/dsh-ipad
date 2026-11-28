@@ -358,21 +358,21 @@ struct SettingsPage: View {
         }
     }
 
-    // MARK: 液态玻璃
+    // MARK: 玻璃
 
     private var glassCard: some View {
-        SettingsCard(title: "液态玻璃", icon: "circle.hexagongrid") {
+        SettingsCard(title: "玻璃", icon: "circle.hexagongrid") {
             VStack(alignment: .leading, spacing: 0) {
                 SettingsPillRow(
-                    options: [GlassMode.off.title, GlassMode.subtle.title, GlassMode.strong.title],
-                    selectedIndex: glassModeIndex
+                    options: ["模糊", "液态玻璃"],
+                    selectedIndex: glassStyleIndex
                 ) { index in
                     glass.update { settings in
-                        settings.mode = GlassMode.allCases[index]
+                        settings.style = index == 1 ? "liquid" : "legacy"
                     }
                 }
 
-                Text(glass.settings.mode.summary)
+                Text(glass.settings.styleSummary)
                     .font(.system(size: 12))
                     .foregroundColor(Theme.textTertiary)
                     .lineSpacing(3)
@@ -385,7 +385,10 @@ struct SettingsPage: View {
                 Button {
                     showGlassPage = true
                 } label: {
-                    SettingsNavRow(title: "细节调节", detail: "强度 · 厚度 · 色调")
+                    SettingsNavRow(
+                        title: "玻璃设置",
+                        detail: glass.settings.isLiquid ? "预览 · 强度 · 厚度 · 色调" : "预览与风格切换"
+                    )
                 }
                 .buttonStyle(.plain)
             }
@@ -582,8 +585,8 @@ struct SettingsPage: View {
         MessagesAPI.efforts.firstIndex(of: model.reasoningEffort) ?? 1
     }
 
-    private var glassModeIndex: Int {
-        GlassMode.allCases.firstIndex(of: glass.settings.mode) ?? 1
+    private var glassStyleIndex: Int {
+        glass.settings.isLiquid ? 1 : 0
     }
 
     private var overrideIsActive: Bool {
@@ -634,7 +637,7 @@ struct GlassSettingsPage: View {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     backButton
-                    Text("液态玻璃")
+                    Text("玻璃")
                         .font(Theme.title(28))
                         .foregroundColor(Theme.textPrimary)
                     Spacer(minLength: 8)
@@ -646,8 +649,12 @@ struct GlassSettingsPage: View {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
                         previewCard
-                        modeCard
-                        tuningCard
+                        styleCard
+                        // 档位和细节只属于液态玻璃；模糊风格没有这些参数，整段收起来。
+                        if glass.settings.isLiquid {
+                            modeCard
+                            tuningCard
+                        }
                         noteCard
                     }
                     .padding(.horizontal, 20)
@@ -677,6 +684,27 @@ struct GlassSettingsPage: View {
             GlassPreviewPanel()
                 .frame(height: 180)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+    }
+
+    private var styleCard: some View {
+        SettingsCard(title: "风格", icon: "circle.lefthalf.filled") {
+            VStack(alignment: .leading, spacing: 10) {
+                SettingsPillRow(
+                    options: ["模糊", "液态玻璃"],
+                    selectedIndex: styleIndex
+                ) { index in
+                    glass.update { settings in
+                        settings.style = index == 1 ? "liquid" : "legacy"
+                    }
+                }
+
+                Text(glass.settings.styleSummary)
+                    .font(.system(size: 12))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -765,12 +793,16 @@ struct GlassSettingsPage: View {
 
     private var noteCard: some View {
         SettingsCard(title: "它是怎么算的", icon: "info.circle") {
-            Text("系统只提供 Material 这一种真实模糊，没有可调的 UIBlurEffect 半径。「强度」同时压材质浓度和高光；「厚度」在系统的四档 Material 之间切换；「色调」只是一层很淡的染色。关档会退回不透明深色卡片。改完立刻生效，主界面的会话卡片也会跟着变。")
+            Text("「模糊」是系统 Material 做的一层背景模糊，加一道白边，只有「卡片不透明度」能调 —— 那一行在设置首页的「外观」里。\n\n「液态玻璃」沿用四层渲染：强度同时压材质浓度和高光，厚度在系统四档 Material 之间切换，色调是一层很淡的染色。系统没有可调的 UIBlurEffect 半径，所以「厚度」只是换档。\n\n改完立刻生效，设置页和主界面的卡片会一起变。")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.textTertiary)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var styleIndex: Int {
+        glass.settings.isLiquid ? 1 : 0
     }
 
     private var modeIndex: Int {
@@ -813,19 +845,17 @@ private struct GlassPreviewPanel: View {
                 .blur(radius: 55)
                 .offset(x: 130, y: 52)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("一块玻璃")
-                    .font(Theme.title(17))
+            VStack(spacing: 4) {
+                Text("示例卡")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundColor(Theme.textPrimary)
-                Text("壁纸的光从面板底下透上来")
-                    .font(.system(size: 11))
+                Text("120 × 72")
+                    .font(.system(size: 10))
                     .foregroundColor(Theme.textTertiary)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .dshGlass(radius: 16)
-            .padding(20)
+            .frame(width: 120, height: 72)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .dshGlass(radius: 14)
         }
         .clipped()
     }
