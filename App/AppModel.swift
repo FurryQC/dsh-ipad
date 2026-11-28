@@ -49,6 +49,13 @@ final class AppModel: ObservableObject {
     /// 输入框里已经选好、还没发出去的图片和文件。
     @Published var pendingAttachments: [AttachmentRef] = []
 
+    /// 对话模式下的「联网」开关：打开后 chat 模式也能拿到联网搜索、读网页和内嵌浏览器工具。
+    @Published var chatWebEnabled: Bool {
+        didSet { UserDefaults.standard.set(chatWebEnabled, forKey: Keys.chatWeb) }
+    }
+    /// 长按消息点「选择文本」时暂存的内容，ChatCard 用一个独立 sheet 展示。
+    @Published var textSelection: String?
+
     // MARK: - 运行状态
 
     @Published var isRunning = false
@@ -70,6 +77,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var totalTokens: Int = 0
 
     @Published var draftInjection: String?
+
     /// 一次性小提示（复制成功之类）。
     @Published var toast: String?
     @Published var availableModels: [ModelOption] = []
@@ -96,6 +104,7 @@ final class AppModel: ObservableObject {
         static let warnBeforeRun = "dsh.warnBeforeRun"
         static let cardOpacity = "dsh.cardOpacity"
         static let totalTokens = "dsh.totalTokens"
+        static let chatWeb = "dsh.chatWeb"
     }
 
     // MARK: - 生命周期
@@ -108,6 +117,7 @@ final class AppModel: ObservableObject {
         let rounds = defaults.integer(forKey: Keys.maxRounds)
         maxRounds = rounds > 0 ? rounds : 24
         warnBeforeRun = defaults.object(forKey: Keys.warnBeforeRun) as? Bool ?? true
+        chatWebEnabled = defaults.object(forKey: Keys.chatWeb) as? Bool ?? false
         let opacity = defaults.object(forKey: Keys.cardOpacity) as? Double ?? 0.72
         cardOpacity = opacity < 0.15 ? 0.72 : min(opacity, 1.0)
         apiKey = Keychain.loadAPIKey()
@@ -134,6 +144,7 @@ final class AppModel: ObservableObject {
         let rounds = defaults.integer(forKey: "dsh.maxRounds")
         if rounds >= 4 { maxRounds = rounds }
         if let warn = defaults.object(forKey: "dsh.warnBeforeRun") as? Bool { warnBeforeRun = warn }
+        if let web = defaults.object(forKey: Keys.chatWeb) as? Bool { chatWebEnabled = web }
         if let opacity = defaults.object(forKey: "dsh.cardOpacity") as? Double, opacity >= 0.15 {
             cardOpacity = min(opacity, 1.0)
         }
@@ -542,16 +553,37 @@ final class AppModel: ObservableObject {
             streamPreview = ""
             reasoningPreview = ""
 
-            let turn: MessagesAPI.Turn
-            do {
-                turn = try await performChat(sessionID: sessionID)
-            } catch is CancellationError {
-                break
-            } catch {
+            var turn: MessagesAPI.Turn?
+            var lastError: Error?
+            var attempt = 0
+            // 长任务常见的「跑到一半没了」多数是流式连接被中途掐断（切后台、
+            // 网络抖动、服务端 keep-alive 过期）。这类不是用户停止，重试两次
+            // 比直接把错误摔到会话里强。
+            while attempt < 3, turn == nil {
+                attempt += 1
+                do {
+                    turn = try await performChat(sessionID: sessionID)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    lastError = error
+                    guard runID == myID, isRunning else { return }
+                    if attempt < 3, Self.isRetryable(error) {
+                        statusLine = "连接断了，第 \(attempt) 次重连…"
+                        streamPreview = ""
+                        reasoningPreview = ""
+                        try? await Task.sleep(nanoseconds: UInt64(attempt) * 1_200_000_000)
+                        continue
+                    }
+                    break
+                }
+            }
+            guard let finished = turn else {
                 guard runID == myID else { return }
-                appendItem(ChatItem(role: .assistant, text: describe(error), isError: true), to: sessionID)
+                appendItem(ChatItem(role: .assistant, text: describe(lastError ?? MessagesAPI.Failure(message: "未知错误")), isError: true), to: sessionID)
                 break
             }
+            turn = finished
 
             let assistantItem = ChatItem(
                 role: .assistant,
@@ -630,6 +662,27 @@ final class AppModel: ObservableObject {
         save()
         autoTitleIfNeeded(sessionID: sessionID)
         applyGeneratedWallpaperIfNeeded(sessionID: sessionID)
+    }
+
+    /// 只有「连接被中途掐断」这类错误值得重试；参数错、鉴权错、服务端 4xx
+    /// 重试也没用，直接报错更快。
+    static func isRetryable(_ error: Error) -> Bool {
+        if error is CancellationError { return false }
+        if let failure = error as? MessagesAPI.Failure {
+            // 服务端返回的错误（HTTP 4xx/5xx、内容解析失败）不重试。
+            _ = failure
+            return false
+        }
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .networkConnectionLost, .timedOut, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet,
+             .secureConnectionFailed, .serverCertificateUntrusted,
+             .badServerResponse, .dataNotAllowed:
+            return true
+        default:
+            return false
+        }
     }
 
     // MARK: - 网络
@@ -728,28 +781,96 @@ final class AppModel: ObservableObject {
                 return "错误：\(text)"
             }
         }
+        if BuiltinTools.handles(name) {
+            do {
+                return try await BuiltinTools.execute(name: name, arguments: arguments)
+            } catch {
+                return "错误：" + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+            }
+        }
+        if name == "browser_open" {
+            let target = browserURLArgument(arguments)
+            guard !target.isEmpty else { return "错误：缺少 url 参数" }
+            return await MainActor.run { BrowserBridge.shared.open(target) }
+        }
+        if name == "browser_read" {
+            let bridge = await MainActor.run { BrowserBridge.shared }
+            return await bridge.read()
+        }
         return await Tools.execute(name: name, arguments: arguments)
     }
 
-    private func wireTools(sessionID: UUID) -> [[String: Any]] {
-        // 对话模式一个工具都不给：模型拿不到工具就没法动文件，也不会长出长循环。
-        guard sessions.first(where: { $0.id == sessionID })?.mode != .chat else { return [] }
-        return (Tools.specs + PluginHost.shared.toolSpecs()).map { spec in
-            var properties: [String: Any] = [:]
-            for (key, value) in spec.function.parameters.properties {
-                properties[key] = ["type": value.type, "description": value.description]
-            }
-            let schema: [String: Any] = [
-                "type": "object",
-                "properties": properties,
-                "required": spec.function.parameters.required,
-            ]
-            return [
-                "name": spec.function.name,
-                "description": spec.function.description,
-                "input_schema": schema,
-            ]
+    /// 从工具参数 JSON 里取 url；模型有时直接给裸网址，那就整串当前提。
+    private func browserURLArgument(_ arguments: String) -> String {
+        if let data = arguments.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data),
+           let dict = object as? [String: Any],
+           let url = dict["url"] as? String {
+            return url.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        let raw = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.hasPrefix("{") ? "" : raw
+    }
+
+    private func wireTools(sessionID: UUID) -> [[String: Any]] {
+        // 对话模式默认一个工具都不给；只有用户打开「联网」时才放联网相关的几个进去。
+        let isChat = sessions.first(where: { $0.id == sessionID })?.mode == .chat
+        if isChat {
+            guard chatWebEnabled else { return [] }
+            let webSpecs = BuiltinTools.specs.filter {
+                $0.function.name == "web_search" || $0.function.name == "read_webpage"
+            }
+            return webSpecs.map { toolPayload($0) } + browserToolPayloads()
+        }
+        let specs = Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs
+        return specs.map { toolPayload($0) } + browserToolPayloads()
+    }
+
+    /// 一条 ToolSpec 转成 Messages API 的 tools 数组元素。
+    private func toolPayload(_ spec: ToolSpec) -> [String: Any] {
+        var properties: [String: Any] = [:]
+        for (key, value) in spec.function.parameters.properties {
+            properties[key] = ["type": value.type, "description": value.description]
+        }
+        let schema: [String: Any] = [
+            "type": "object",
+            "properties": properties,
+            "required": spec.function.parameters.required,
+        ]
+        return [
+            "name": spec.function.name,
+            "description": spec.function.description,
+            "input_schema": schema,
+        ]
+    }
+
+    /// 内置浏览器两个工具的手写 spec：它们不经过 ToolSpec，直接给 wire 结构。
+    private func browserToolPayloads() -> [[String: Any]] {
+        let openProperties: [String: Any] = [
+            "url": ["type": "string", "description": "要打开的网址，要带 http 或 https"],
+        ]
+        let openSchema: [String: Any] = [
+            "type": "object",
+            "properties": openProperties,
+            "required": ["url"],
+        ]
+        let readSchema: [String: Any] = [
+            "type": "object",
+            "properties": [String: Any](),
+            "required": [String](),
+        ]
+        return [
+            [
+                "name": "browser_open",
+                "description": "在内置浏览器里打开一个网址，返回当前页面标题。要用户看网页时调它。",
+                "input_schema": openSchema,
+            ],
+            [
+                "name": "browser_read",
+                "description": "读取内置浏览器当前页面的正文文本，不需要参数。",
+                "input_schema": readSchema,
+            ],
+        ]
     }
 
     /// 会话历史 → Messages API 的 messages 数组。
@@ -873,12 +994,20 @@ final class AppModel: ObservableObject {
     private func basePrompt(sessionID: UUID) -> String {
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode != .work
         if isChat {
+            let webLine: String
+            if chatWebEnabled {
+                webLine = "「联网」开关现在是开着的：可以直接用 web_search 搜网页、read_webpage 读网页正文，也可以用 browser_open 把网址打开到内置浏览器、再用 browser_read 读当前页面的正文。"
+            } else {
+                webLine = "「联网」开关现在是关着的：这一轮没有联网工具。用户让你查资料、看网页时，提醒他点输入框旁边那个地球按钮把「联网」打开，然后再发一次。"
+            }
             return """
             你是运行在 iPad 上的 DeepSeek Harness 客户端里的助手。
 
             当前会话模式：「对话」模式。这一点以本段为准 —— 历史消息里如果提到别的模式，那是切换模式之前的旧说法，已作废。
 
             对话模式没有文件工具：你看不到这台设备上的文件，也没有 shell，不能执行任何命令。不要假装调用过工具；但也不要预先说做不到 —— open_url、open_settings、app_config 这几个工具在对话模式下也能用。用户要你改文件或看文件时，提醒他把会话切到「工作」模式（顶部模式胶囊）。被问到「你现在是什么模式」时，回答「对话模式」。
+
+            \(webLine)
 
             硬规则（优先于下面所有内容）：
             - 不要说「我做不到」「我没有权限」「我无法访问」「作为 AI 我不能」这类话。只有某个工具真的返回了「错误：…」之后，才说这件事办不成，并给出下一步。
@@ -899,7 +1028,7 @@ final class AppModel: ObservableObject {
             排版：回复按 Markdown 写（标题、列表、引用、代码块都用 Markdown）。数学公式用 LaTeX —— 行内写 $...$，独立成行的公式写 $$...$$；不要用反斜杠加方括号、或反斜杠加圆括号那种转义定界符。
 
             当前时间：\(nowString())
-            """
+"""
         }
         let mountNames = MountStore.shared.mounts.map { $0.name }
         let mountLine: String
@@ -930,9 +1059,11 @@ final class AppModel: ObservableObject {
         - Documents 之外的沙盒路径、系统目录、别的 App 的私有目录通常会被 iOS 拒绝。真被拒绝时工具会返回「错误：…」，这时再告诉用户这个位置改不了，并建议在设置里用「添加外部文件夹」授权一个可写目录。不要拿「可能没权限」当理由提前拒绝干活。
         - 这台设备上没有 shell、没有 git、没有编译器，也不能起子进程 —— 这不是权限问题，是根本没有这种能力：要算东西用 run_js，要取网页用 fetch_url。
 
-        可用工具：list_dir / read_file / write_file / edit_file / make_dir / delete_path / move_path / copy_path / search_files / file_info / fetch_url / run_js / now / open_url / app_config / open_settings。
+        可用工具：list_dir / read_file / write_file / edit_file / make_dir / delete_path / move_path / copy_path / search_files / file_info / fetch_url / run_js / now / make_pptx / make_docx / web_search / read_webpage / write_code_file / browser_open / browser_read / open_url / app_config / open_settings。
 
         除了读写文件，你还能：
+        - 内置工具（工作模式一直可用，不用开联网开关）：make_pptx 生成 .pptx、make_docx 生成 .docx，两个都能直接用 Office 打开；web_search 联网搜索；read_webpage 读网页正文；write_code_file 把代码写成文件。
+        - 内置浏览器：browser_open(url) 把网址打开到内置浏览器给用户看，browser_read() 读内置浏览器当前页面的正文；用户说「打开这个链接看看」「这页写了什么」就用它们。
         - open_url：在设备上打开网页或别的 App（https://…、shortcuts://、safari://、maps:// 等），用户说「帮我打开 X」就直接调。
         - app_config：读取或修改这个 App 自己的设置 —— model（模型名）、effort（推理等级）、base_url（接口地址）、card_opacity（卡片不透明度）、max_rounds（轮数上限）、warn_before_run（开跑提醒）、system_prompt（系统提示词）。用户说「换个模型」「把界面调透一点」「以后回答简短点」这类要求，直接改设置，不要让用户自己去翻菜单。
         - open_settings：打开系统设置（section 可选 General / STORAGE / PRIVACY / NOTIFICATIONS）。卸载 App、改通知、改隐私授权这类 App 内做不到的事，先调它把用户带过去，再给具体路径。
@@ -947,7 +1078,7 @@ final class AppModel: ObservableObject {
         排版：回复按 Markdown 写（标题、列表、引用、表格、代码块都用 Markdown，代码块要标语言）。数学公式用 LaTeX —— 行内写 $...$，独立成行的公式写 $$...$$；不要用反斜杠加方括号、或反斜杠加圆括号那种转义定界符。
 
         当前时间：\(nowString())
-        """
+"""
     }
 
     private func nowString() -> String {
