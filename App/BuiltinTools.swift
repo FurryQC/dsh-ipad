@@ -1,13 +1,13 @@
 import Foundation
 
-/// 内置的通用工具集合：生成 PPTX / DOCX、联网搜索、读网页、写代码文件。
+/// 内置的通用工具集合：生成 PPTX / DOCX、联网搜索、写代码文件。
 ///
 /// 这些工具由 App 自己实现，不经过插件系统。`Tools` 负责把这里的 `specs` 与 `execute`
 /// 汇总进对模型的工具清单；本文件不依赖任何 UI。
 enum BuiltinTools {
-    static let names = ["make_pptx", "make_docx", "web_search", "read_webpage", "write_code_file"]
+    static let names = ["make_pptx", "make_docx", "web_search", "write_code_file"]
 
-    /// 判断某个工具名是否由本文件实现，供 `Tools.execute` 转发时使用。
+    /// 判断某个工具名是否由本文件实现，供 AppModel 转发时使用。
     static func handles(_ name: String) -> Bool {
         names.contains(name)
     }
@@ -34,17 +34,9 @@ enum BuiltinTools {
             ),
             spec(
                 "web_search",
-                "用 DuckDuckGo 搜网页，返回标题和链接。想知道某个东西的最新信息、找资料时用。",
-                ["query": ("string", "搜索关键词。"),
-                 "max_results": ("integer", "返回几条结果，默认 5，最多 20。")],
-                required: ["query"]
-            ),
-            spec(
-                "read_webpage",
-                "抓取一个网页的正文文本（去掉脚本、样式和标签）。拿到搜索结果后想读全文时用。",
-                ["url": ("string", "网页地址，必须能公网访问。"),
-                 "max_chars": ("integer", "最多返回多少字符，默认 8000，范围 500 到 60000。")],
-                required: ["url"]
+                "Search the web for current information. Returns an optional summary answer and a list of source URLs.",
+                ["queries": ("array", "1–4 search queries; their results are merged. Pass a JSON array of strings.")],
+                required: ["queries"]
             ),
             spec(
                 "write_code_file",
@@ -84,7 +76,6 @@ enum BuiltinTools {
             case "make_pptx":       return try makePPTX(args)
             case "make_docx":       return try makeDOCX(args)
             case "web_search":      return try await webSearch(args)
-            case "read_webpage":    return try await readWebpage(args)
             case "write_code_file": return try writeCodeFile(args)
             default:
                 throw ToolFailure.message("错误：没有名为 \(name) 的内置工具。")
@@ -129,13 +120,6 @@ enum BuiltinTools {
         if let value = args[key] as? String { return value }
         if let fallback = fallback { return fallback }
         throw ToolFailure.message("缺少参数 \(key)")
-    }
-
-    private static func intValue(_ args: [String: Any], _ key: String, fallback: Int) -> Int {
-        if let value = args[key] as? Int { return value }
-        if let value = args[key] as? Double { return Int(value) }
-        if let value = args[key] as? String, let parsed = Int(value) { return parsed }
-        return fallback
     }
 
     // MARK: - 生成 PPTX
@@ -368,25 +352,42 @@ enum BuiltinTools {
     <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts ascii="Calibri" hAnsi="Calibri" eastAsia="PingFang SC"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:sz w:val="36"/><w:szCs w:val="36"/></w:rPr></w:style></w:styles>
     """
 
-    // MARK: - 联网搜索 / 读网页
+    // MARK: - 联网搜索
 
     private static func webSearch(_ args: [String: Any]) async throws -> String {
-        let query = try string(args, "query").trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty { throw ToolFailure.message("query 不能为空") }
-        let limit = max(1, min(20, intValue(args, "max_results", fallback: 5)))
-        var components = URLComponents(string: "https://html.duckduckgo.com/html/")
-        components?.queryItems = [URLQueryItem(name: "q", value: query)]
-        guard let url = components?.url else {
-            throw ToolFailure.message("搜索词无法编码进 URL")
+        var queries: [String] = []
+        if let list = args["queries"] as? [Any] {
+            for item in list {
+                if let text = item as? String { queries.append(text) }
+            }
+        } else if let single = args["query"] as? String {
+            queries.append(single)
         }
-        let data = try await fetchData(url: url)
-        let html = decodeText(data)
-        let results = searchResults(in: html, limit: limit)
-        if results.isEmpty {
-            return "错误：没有解析到搜索结果（页面可能改版或被限流），可以换个关键词或直接用 read_webpage 打开已知网址。"
+        queries = queries
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if queries.isEmpty { throw ToolFailure.message("queries 不能为空") }
+        if queries.count > 4 { queries = Array(queries.prefix(4)) }
+
+        var collected: [(String, String)] = []
+        for query in queries {
+            var components = URLComponents(string: "https://html.duckduckgo.com/html/")
+            components?.queryItems = [URLQueryItem(name: "q", value: query)]
+            guard let url = components?.url else { continue }
+            let data = try await fetchData(url: url)
+            let html = decodeText(data)
+            for item in searchResults(in: html, limit: 5) {
+                if collected.contains(where: { $0.1 == item.1 }) { continue }
+                collected.append(item)
+                if collected.count >= 20 { break }
+            }
+            if collected.count >= 20 { break }
+        }
+        if collected.isEmpty {
+            return "错误：没有解析到搜索结果（页面可能改版或被限流），可以换个关键词，或者用 web_fetch 打开已知网址。"
         }
         var lines: [String] = []
-        for (index, item) in results.enumerated() {
+        for (index, item) in collected.enumerated() {
             lines.append("\(index + 1). \(item.0) — \(item.1)")
         }
         return lines.joined(separator: "\n")
@@ -448,24 +449,6 @@ enum BuiltinTools {
         return value
     }
 
-    private static func readWebpage(_ args: [String: Any]) async throws -> String {
-        let raw = try string(args, "url").trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.isEmpty { throw ToolFailure.message("url 不能为空") }
-        let normalized = (raw.hasPrefix("http://") || raw.hasPrefix("https://")) ? raw : "https://" + raw
-        guard let url = URL(string: normalized) else {
-            throw ToolFailure.message("不是合法的 URL：\(raw)")
-        }
-        let limit = max(500, min(60000, intValue(args, "max_chars", fallback: 8000)))
-        let data = try await fetchData(url: url)
-        let html = decodeText(data)
-        let text = stripHTML(html)
-        if text.isEmpty {
-            throw ToolFailure.message("网页里没有可读正文：\(url.absoluteString)")
-        }
-        if text.count <= limit { return text }
-        return String(text.prefix(limit)) + "\n…（已截断，原文 \(text.count) 个字符）"
-    }
-
     private static func fetchData(url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
@@ -500,25 +483,6 @@ enum BuiltinTools {
         text = decodeEntities(text)
         text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func stripHTML(_ html: String) -> String {
-        var text = String(html.prefix(2_000_000))
-        for tag in ["script", "style", "head", "noscript", "svg"] {
-            text = text.replacingOccurrences(of: "<\(tag)[^>]*>[\\s\\S]*?</\(tag)>", with: " ",
-                                             options: [.regularExpression, .caseInsensitive])
-        }
-        text = text.replacingOccurrences(of: "<br[^>]*>", with: "\n",
-                                         options: [.regularExpression, .caseInsensitive])
-        text = text.replacingOccurrences(of: "</(p|div|li|tr|h[1-6]|section|article|blockquote|td|dd|dt)>", with: "\n",
-                                         options: [.regularExpression, .caseInsensitive])
-        text = text.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
-        text = decodeEntities(text)
-        let lines = text.components(separatedBy: "\n").map { line -> String in
-            let collapsed = line.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            return collapsed.trimmingCharacters(in: .whitespaces)
-        }.filter { !$0.isEmpty }
-        return lines.joined(separator: "\n")
     }
 
     private static func decodeEntities(_ text: String) -> String {
