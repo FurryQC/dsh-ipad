@@ -11,6 +11,7 @@ struct RootView: View {
     @ObservedObject private var wallpaper = WallpaperStore.shared
     @State private var showSidebar = true
     @State private var showSplash = true
+    @State private var showLaunchNotice = false
 
     var body: some View {
         ZStack {
@@ -39,15 +40,7 @@ struct RootView: View {
                 @unknown default: break
                 }
             }
-            .alert("任务运行期间别切走", isPresented: Binding(
-                get: { model.showSwitchWarning },
-                set: { if !$0 { model.cancelSwitchWarning() } }
-            )) {
-                Button("开始任务") { model.confirmSwitchWarning() }
-                Button("取消", role: .cancel) { model.cancelSwitchWarning() }
-            } message: {
-                Text("iPadOS 会在 App 进入后台几十秒后挂起它，正在跑的请求会被切断。任务做完再切。")
-            }
+
             // 所有系统选择器都在这一层弹：sheet 里再弹 sheet 会被 iOS 静默吞掉。
             .sheet(item: $model.pickerRequest) { request in
                 DocumentPicker(mode: request == .folders ? .folders : .files) { urls in
@@ -73,6 +66,17 @@ struct RootView: View {
                 }
                 .zIndex(10)
             }
+        }
+        .onChange(of: showSplash) { showing in
+            guard !showing else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                showLaunchNotice = true
+            }
+        }
+        .alert("提醒", isPresented: $showLaunchNotice) {
+            Button("知道了", role: .cancel) { }
+        } message: {
+            Text("切出去任务会中断")
         }
         .preferredColorScheme(.dark)
     }
@@ -112,8 +116,6 @@ struct SidebarCard: View {
                 renaming = nil
             }
             Button("取消", role: .cancel) { renaming = nil }
-        } message: {
-            Text("给这个对话起个短名字，列表里显示的就是它。")
         }
     }
 
@@ -377,7 +379,7 @@ struct ChatCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "hammer")
                     .font(.system(size: 12, weight: .semibold))
-                Text("对话模式不带工具，点这里切到工作模式")
+                Text("切到工作模式")
                     .font(.system(size: 12))
                 Spacer(minLength: 0)
             }
@@ -441,7 +443,7 @@ struct ChatCard: View {
                 Button {
                     model.setMode(option)
                 } label: {
-                    Label("\(option.title) · \(option.blurb)", systemImage: option.systemImage)
+                    Label(option.title, systemImage: option.systemImage)
                 }
             }
         } label: {
@@ -699,12 +701,6 @@ struct ChatCard: View {
                     .font(Theme.title(19))
                     .foregroundColor(Theme.textPrimary)
             }
-            Text(mode == .chat
-                 ? "对话模式：不带工具、不碰文件，随便聊。需要动文件时切到「工作」。"
-                 : "工作模式：可以读写工作目录里的文件。长任务跑起来请留在本 App，切到后台会被挂断。")
-                .font(.system(size: 13))
-                .foregroundColor(Theme.textTertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.top, 30)
         .frame(maxWidth: 460, alignment: .leading)
@@ -1272,11 +1268,7 @@ struct AttachmentPanel: View {
             .padding(.horizontal, 18)
             // 兜底入口：文件选择器万一用不了，也能从 App 自己的工作目录里挑文件。
             workspacePicker
-            Text("图片会先缩到 2048 长边再传（flash 模型能直接看图）；文件会复制进工作目录，agent 能用 read_file 读。也可以把文件拖进「文件」App 的 DSH/Documents 里，这里会列出来。")
-                .font(.system(size: 12))
-                .foregroundColor(Theme.textTertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 30)
+
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1669,11 +1661,8 @@ struct SettingsView: View {
                             Text("\(model.maxRounds)").foregroundColor(Theme.textSecondary)
                         }
                     }
-                    Toggle("工作模式开跑前提醒别切走", isOn: $model.warnBeforeRun)
                 } header: {
                     Text("运行")
-                } footer: {
-                    Text("对话模式不带工具，不会弹这个提醒。")
                 }
 
                 Section {
