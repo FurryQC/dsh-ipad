@@ -1,24 +1,46 @@
 import SwiftUI
-import UIKit
 
-/// 液态玻璃的档位。off 只是不给面板加背景，布局照旧。
+/// 液态玻璃的档位。off 退回不透明深色卡片，still 保留卡片轮廓和阴影。
 enum GlassMode: String, CaseIterable, Codable {
     case off
     case subtle
     case strong
+
+    /// 设置页里直接显示的短名。
+    var title: String {
+        switch self {
+        case .off: return "关"
+        case .subtle: return "轻"
+        case .strong: return "强"
+        }
+    }
+
+    /// 档位说明，放在实时预览下面。说清楚它到底改了什么。
+    var summary: String {
+        switch self {
+        case .off:
+            return "不透明深色卡片，不画材质。壁纸完全挡在面板后面。"
+        case .subtle:
+            return "薄材质加一道斜向高光，壁纸透上来但内容照样读得清。"
+        case .strong:
+            return "材质更浓，亮边和外发光更明显，像一块厚玻璃。"
+        }
+    }
 }
 
-/// 玻璃面板的可调参数。强度、染色、模糊分开存：调其中一个不会牵动其它。
+/// 玻璃面板的可调参数。改这里会落 UserDefaults，所有 dshGlass 面板立刻跟着变。
 struct GlassSettings: Codable, Equatable {
-    /// 档位。off 时 dshGlass 只留一个透明背景，什么都不画。
+    /// 档位。
     var mode: GlassMode = .subtle
-    /// 材料层的不透明度 0...1。拉满会把壁纸彻底糊死，面板就变成一块灰。
+    /// 精细强度 0...1：同时压材质浓度和高光浓度。
+    /// 注意：这是模拟值，不是 UIBlurEffect 的真实半径 —— SwiftUI 不开放那个参数。
     var strength: Double = 0.85
     /// 染色名："neutral" / "blue" / "warm" / "cool"。存字符串，以后加色不用动存档。
     var tint: String = "neutral"
     /// 染色浓度 0...0.3。玻璃可以有颜色，但不能盖住壁纸。
     var tintAmount: Double = 0.06
-    /// 额外毛玻璃强度 0...40。0 只保留 SwiftUI 材料，不再叠 UIKit 模糊层。
+    /// 材质厚度档位 0...40（6 薄 / 18 中 / 32 厚）。只用来挑 Material 档位，
+    /// 不是真实模糊半径：0~10 用 ultraThin，10~22 用 thin，22~32 用 regular，再往上用 thick。
     var blur: Double = 18
 
     init() {}
@@ -35,6 +57,13 @@ struct GlassSettings: Codable, Equatable {
         default:
             return Color(red: 1.0, green: 1.0, blue: 1.0)
         }
+    }
+
+    /// 设置页用：把当前 blur 映射成「薄 / 中 / 厚」。
+    var thicknessTitle: String {
+        if blur < 10 { return "薄" }
+        if blur < 22 { return "中" }
+        return "厚"
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -83,81 +112,140 @@ final class GlassStore: ObservableObject {
         settings = next
     }
 
+    /// 参数没变、但面板要重画时用（例如「卡片不透明度」改了，它不在 GlassSettings 里）。
+    /// @Published 每次赋值都会发 objectWillChange，这里借它把观察者叫醒。
+    func refresh() {
+        settings = settings
+    }
+
     private func persist() {
         guard let data = try? JSONEncoder().encode(settings) else { return }
         UserDefaults.standard.set(data, forKey: GlassStore.settingsKey)
     }
 }
 
-/// 面板的底：材料 → 染色 → 可选 UIKit 毛玻璃 → 描边 → 阴影。
-/// 单独一层，是为了 strong 档的渐变描边只描面板边缘、不描内容。
-private struct GlassPanelBackdrop: View {
+/// 玻璃背板，从下到上四层：
+/// 1. Material —— 系统提供的真实背景模糊，厚度按 settings.blur 挑档；
+/// 2. 染色 —— tintColor 的极淡一层，给面板冷暖；
+/// 3. 斜向高光 —— 左上亮、右下几乎没有，是"玻璃"读起来的关键；
+/// 4. 描边 —— 1px 渐变亮边，strong 档再压一层色边。
+/// 阴影放在外面的 DshGlass 里：半透明材质自己带阴影会把影子透进面板。
+private struct GlassBackdrop: View {
     let settings: GlassSettings
     let radius: CGFloat
+    let cardOpacity: Double
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
+    private var strength: Double {
+        min(1, max(0, settings.strength))
+    }
+
+    /// 系统只给四档 Material。用厚度值挑档，等于用"材质的深浅"模拟模糊程度。
+    private var material: Material {
+        switch settings.blur {
+        case ..<10: return .ultraThinMaterial
+        case ..<22: return .thinMaterial
+        case ..<32: return .regularMaterial
+        default: return .thickMaterial
+        }
+    }
+
+    /// 材质浓度。cardOpacity 是外观里的总不透明度，strength 是在这个总闸下面再细调。
+    private var materialOpacity: Double {
+        let base = 0.45 + 0.55 * strength
+        let card = min(1, max(0.15, cardOpacity))
+        switch settings.mode {
+        case .off:
+            return 1
+        case .subtle:
+            return card * base
+        case .strong:
+            return card * (0.62 + 0.38 * base)
+        }
+    }
+
+    /// 高光起点。strong 比 subtle 亮一档，和档位说明对得上。
+    private var sheenTop: Double {
+        switch settings.mode {
+        case .off: return 0
+        case .subtle: return 0.05 + 0.09 * strength
+        case .strong: return 0.10 + 0.12 * strength
+        }
+    }
+
+    /// 高光终点压到近乎没有，亮部才会只贴着左上角。
+    private var sheenEnd: Double {
+        settings.mode == .strong ? 0.035 : 0.02
+    }
+
+    private var rimTop: Double {
+        switch settings.mode {
+        case .off: return 0.08
+        case .subtle: return 0.16
+        case .strong: return 0.34
+        }
+    }
+
     var body: some View {
-        ZStack {
+        if settings.mode == .off {
             shape
-                .fill(.ultraThinMaterial)
-                .opacity(min(1, max(0, settings.strength)))
+                .fill(Theme.surface.opacity(0.92))
+                .overlay(
+                    shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
+                )
+        } else {
+            ZStack {
+                shape
+                    .fill(material)
+                    .opacity(materialOpacity)
 
-            shape
-                .fill(settings.tintColor)
-                .opacity(min(0.3, max(0, settings.tintAmount)))
+                shape
+                    .fill(settings.tintColor)
+                    .opacity(min(0.3, max(0, settings.tintAmount)))
 
-            // SwiftUI 的材料糊不到底下的壁纸时，这层 UIKit 模糊才真的把背景化开。
-            if settings.blur > 0.5 {
-                GlassBlurBackdrop(style: .systemUltraThinMaterialDark,
-                                  intensity: settings.blur / 40)
-                    .clipShape(shape)
-                    .allowsHitTesting(false)
-            }
+                shape
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: Color.white.opacity(sheenTop), location: 0),
+                                .init(color: Color.white.opacity(sheenTop * 0.32), location: 0.46),
+                                .init(color: Color.white.opacity(sheenEnd), location: 1)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
 
-            shape
-                .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-
-            // strong 档加一道内侧高光：上亮下暗，边缘才像真玻璃。
-            if settings.mode == .strong {
                 shape.strokeBorder(
                     LinearGradient(
-                        colors: [Color.white.opacity(0.26), Color.white.opacity(0.0)],
+                        stops: [
+                            .init(color: Color.white.opacity(rimTop), location: 0),
+                            .init(color: Color.white.opacity(0.12), location: 0.55),
+                            .init(color: Color.white.opacity(0.04), location: 1)
+                        ],
                         startPoint: .top,
                         endPoint: .bottom
                     ),
                     lineWidth: 1
                 )
+
+                // strong 档：贴着色相再收一圈边，玻璃的厚度感就出来了。
+                if settings.mode == .strong {
+                    shape.strokeBorder(settings.tintColor.opacity(0.16 * strength), lineWidth: 1.5)
+                }
             }
         }
-        .shadow(color: Color.black.opacity(0.35), radius: 20, x: 0, y: 8)
     }
 }
 
-/// 一层可以按 alpha 调强度的 UIVisualEffectView。SwiftUI 的 .blur 对底下已经是
-/// 独立图层的视图不起作用，只能借 UIKit 的毛玻璃。
-private struct GlassBlurBackdrop: UIViewRepresentable {
-    let style: UIBlurEffect.Style
-    let intensity: Double
-
-    func makeUIView(context: Context) -> UIVisualEffectView {
-        let view = UIVisualEffectView(effect: UIBlurEffect(style: style))
-        view.isUserInteractionEnabled = false
-        view.alpha = CGFloat(min(1, max(0, intensity)))
-        return view
-    }
-
-    func updateUIView(_ view: UIVisualEffectView, context: Context) {
-        view.effect = UIBlurEffect(style: style)
-        view.alpha = CGFloat(min(1, max(0, intensity)))
-    }
-}
-
-/// 液态玻璃。所有参数在 GlassStore 里，运行时改立刻生效。
-struct GlassPanelModifier: ViewModifier {
+/// 液态玻璃。所有参数在 GlassStore 里，运行时改立刻生效；
+/// 卡片总不透明度读 AppStorage（和 AppModel 的 "dsh.cardOpacity" 同一个键）。
+struct DshGlass: ViewModifier {
     @ObservedObject private var store: GlassStore
+    @AppStorage("dsh.cardOpacity") private var cardOpacity: Double = 0.72
     private let radius: CGFloat
 
     init(radius: CGFloat = 26, store: GlassStore = GlassStore.shared) {
@@ -165,19 +253,39 @@ struct GlassPanelModifier: ViewModifier {
         self.radius = radius
     }
 
-    @ViewBuilder
+    private var strength: Double {
+        min(1, max(0, store.settings.strength))
+    }
+
     func body(content: Content) -> some View {
-        if store.settings.mode == .off {
-            content.background(Color.clear)
-        } else {
-            content.background(GlassPanelBackdrop(settings: store.settings, radius: radius))
-        }
+        content
+            .background(
+                GlassBackdrop(
+                    settings: store.settings,
+                    radius: radius,
+                    cardOpacity: cardOpacity
+                )
+            )
+            .shadow(
+                color: Color.black.opacity(store.settings.mode == .off ? 0.30 : 0.34),
+                radius: store.settings.mode == .off ? 14 : 20,
+                x: 0,
+                y: store.settings.mode == .off ? 6 : 9
+            )
+            .shadow(
+                color: store.settings.mode == .strong
+                    ? store.settings.tintColor.opacity(0.20 * strength)
+                    : Color.clear,
+                radius: store.settings.mode == .strong ? 24 : 0,
+                x: 0,
+                y: 0
+            )
     }
 }
 
 extension View {
     /// 给内容垫一块液态玻璃面板。radius 跟着内容的圆角走，边缘才对得上。
     func dshGlass(radius: CGFloat = 26) -> some View {
-        modifier(GlassPanelModifier(radius: radius))
+        modifier(DshGlass(radius: radius))
     }
 }
