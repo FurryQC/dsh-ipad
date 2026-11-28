@@ -420,8 +420,13 @@ final class AppModel: ObservableObject {
 
     func send(_ prompt: String) {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let modeName = currentSession?.mode == .work ? "work" : "chat"
+        runLog("send: text=\(text.prefix(30)) mode=\(modeName)")
         let attachments = pendingAttachments
-        guard !text.isEmpty || !attachments.isEmpty, !isRunning else { return }
+        guard !text.isEmpty || !attachments.isEmpty, !isRunning else {
+            runLog("early return at send: textEmpty=\(text.isEmpty) attachments=\(attachments.count) isRunning=\(isRunning)")
+            return
+        }
         var problem: String?
         if apiKey.trimmingCharacters(in: .whitespaces).isEmpty {
             problem = "还没填 API key。到设置里填一个，保存后再发。"
@@ -429,12 +434,14 @@ final class AppModel: ObservableObject {
             problem = "接口地址不可用：\(baseURL)"
         }
         if let problem {
+            runLog("early return at send: \(problem)")
             errorText = problem
             return
         }
         queuedAttachments = attachments
         pendingAttachments = []
         if currentSession?.mode == .work, warnBeforeRun, !warnedThisLaunch {
+            runLog("send: 等用户确认「别切走」")
             pendingPrompt = text
             showSwitchWarning = true
             return
@@ -539,6 +546,7 @@ final class AppModel: ObservableObject {
         beginBackgroundGrace()
         let id = UUID()
         runID = id
+        runLog("startRun: session=\(sessionID.uuidString.prefix(8)) runID=\(id.uuidString.prefix(8))")
         runTask = Task { [weak self] in
             guard let self else { return }
             await self.runLoop(sessionID: sessionID, runID: id)
@@ -546,13 +554,14 @@ final class AppModel: ObservableObject {
     }
 
     private func runLoop(sessionID: UUID, runID myID: UUID) async {
-        logRun("runLoop 进入")
+        runLog("runLoop 进入")
         let startedAt = Date()
         var round = 0
         var finishedNaturally = false
 
         while isRunning, runID == myID, round < maxRounds {
             round += 1
+            runLog("loop round=\(round)")
             statusLine = currentSession?.mode == .chat ? "正在回答…" : "第 \(round) 轮：正在思考…"
             streamPreview = ""
             reasoningPreview = ""
@@ -567,12 +576,17 @@ final class AppModel: ObservableObject {
                 attempt += 1
                 do {
                     turn = try await performChat(sessionID: sessionID)
-                    logRun("请求返回：\(turn?.text.count ?? 0) 字，工具 \(turn?.toolCalls.count ?? 0) 个")
+                    runLog("请求返回：\(turn?.text.count ?? 0) 字，工具 \(turn?.toolCalls.count ?? 0) 个")
                 } catch is CancellationError {
+                    runLog("early return at runLoop: CancellationError（任务被取消）")
                     return
                 } catch {
                     lastError = error
-                    guard runID == myID, isRunning else { return }
+                    guard runID == myID, isRunning else {
+                        runLog("early return at runLoop: 请求失败后 runID 已变或已停止 (isRunning=\(isRunning))")
+                        return
+                    }
+                    runLog("retry attempt=\(attempt) error=\(type(of: error)) \(error.localizedDescription)")
                     if attempt < 3, Self.isRetryable(error) {
                         statusLine = "连接断了，第 \(attempt) 次重连…"
                         streamPreview = ""
@@ -584,7 +598,11 @@ final class AppModel: ObservableObject {
                 }
             }
             guard let finished = turn else {
-                guard runID == myID else { logRun("循环退出：runID 已被新任务替换（旧任务静默结束）"); return }
+                guard runID == myID else {
+                    runLog("early return at runLoop: 重试结束且 runID 已被新任务替换")
+                    return
+                }
+                runLog("runLoop: 三轮重试都失败，把错误写进会话")
                 appendItem(ChatItem(role: .assistant, text: describe(lastError ?? MessagesAPI.Failure(message: "未知错误")), isError: true), to: sessionID)
                 break
             }
@@ -623,6 +641,7 @@ final class AppModel: ObservableObject {
             }
 
             if !isRunning || runID != myID {
+                runLog("runLoop: 工具执行中被打断 (isRunning=\(isRunning))")
                 let missing = finished.toolCalls.filter { !returned.contains($0.id) }
                 if !missing.isEmpty {
                     for call in missing {
@@ -653,7 +672,24 @@ final class AppModel: ObservableObject {
             )
         }
 
-        guard runID == myID else { logRun("循环退出：runID 已被新任务替换（旧任务静默结束）"); return }
+        let loopReason: String
+        if finishedNaturally {
+            loopReason = "natural"
+        } else if !isRunning {
+            loopReason = "stopped"
+        } else if runID != myID {
+            loopReason = "interrupted"
+        } else if round >= maxRounds {
+            loopReason = "maxRounds"
+        } else {
+            loopReason = "error"
+        }
+        runLog("loop done: reason=\(loopReason)")
+
+        guard runID == myID else {
+            runLog("early return at runLoop: 收尾时 runID 已被新任务替换")
+            return
+        }
         let elapsed = Date().timeIntervalSince(startedAt)
         mutate(sessionID) { $0.lastRunSeconds = elapsed }
         streamPreview = ""
@@ -672,9 +708,8 @@ final class AppModel: ObservableObject {
     static func isRetryable(_ error: Error) -> Bool {
         if error is CancellationError { return false }
         if let failure = error as? MessagesAPI.Failure {
-            // 服务端返回的错误（HTTP 4xx/5xx、内容解析失败）不重试。
-            _ = failure
-            return false
+            // 协议层失败默认不重试；连接被判死这类会在 Failure 里标 retryable。
+            return failure.retryable
         }
         guard let urlError = error as? URLError else { return false }
         switch urlError.code {
@@ -690,33 +725,71 @@ final class AppModel: ObservableObject {
 
     /// 把一轮任务的运行轨迹写进 Documents/run.log（Files App 可见），
     /// 记录「跑到一半自己停」这种没报错的死法到底停在哪一步。
-    private func logRun(_ message: String) {
-        let stamp = ISO8601DateFormatter().string(from: Date())
-        let line = "[\(stamp)] \(message)"
+    /// 内存里只留最近 200 行；文件超过 512KB 就整体重写成最近 200 行。
+    func runLog(_ text: String) {
+        let line = Self.runLogFormatter.string(from: Date()) + " " + text
         runLogLines.append(line)
-        if runLogLines.count > 200 { runLogLines.removeFirst(runLogLines.count - 200) }
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let url = docs.appendingPathComponent("run.log")
-        let text = line + "\n"
-        if let data = text.data(using: .utf8) {
-            if let handle = try? FileHandle(forWritingTo: url) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                try? handle.close()
-            } else {
-                try? data.write(to: url)
-            }
+        if runLogLines.count > 200 {
+            let overflow = IndexSet(integersIn: 0..<(runLogLines.count - 200))
+            for index in overflow.reversed() { runLogLines.remove(at: index) }
+        }
+
+        let url = Self.runLogURL
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+        if size > 512 * 1024 {
+            let tail = runLogLines.suffix(200).joined(separator: "\n") + "\n"
+            if let data = tail.data(using: .utf8) { try? data.write(to: url, options: .atomic) }
+            return
+        }
+        guard let data = (line + "\n").data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: url, options: .atomic)
         }
     }
 
+    /// 清空内存里的日志和 Documents/run.log。
+    func clearRunLog() {
+        runLogLines.removeAll()
+        try? FileManager.default.removeItem(at: Self.runLogURL)
+    }
+
+    private static let runLogURL: URL = {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("run.log")
+    }()
+
+    private static let runLogFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }()
+
     // MARK: - 网络
+
+    /// 流式请求专用 session。URLSession.shared 的默认超时和缓存策略不适合长连接：
+    /// 请求级超时放到 180 秒，资源级 30 分钟，没网时等连接而不是立刻失败。
+    private static let streamingSession: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 180
+        configuration.timeoutIntervalForResource = 1800
+        configuration.waitsForConnectivity = true
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration)
+    }()
 
     private func performChat(sessionID: UUID) async throws -> MessagesAPI.Turn {
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
+            runLog("early return at performChat: 没有 API key")
             throw MessagesAPI.Failure(message: "没有 API key。")
         }
         guard let url = MessagesAPI.endpoint(base: baseURL) else {
+            runLog("early return at performChat: 接口地址不合法 \(baseURL)")
             throw MessagesAPI.Failure(message: "接口地址不合法：\(baseURL)")
         }
         let options = MessagesAPI.RequestOptions(
@@ -728,18 +801,77 @@ final class AppModel: ObservableObject {
             tools: wireTools(sessionID: sessionID)
         )
         guard let payload = MessagesAPI.body(options) else {
+            runLog("early return at performChat: 请求体无法编码成 JSON")
             throw MessagesAPI.Failure(message: "请求体无法编码成 JSON。")
         }
-        let request = MessagesAPI.request(url: url, apiKey: key, body: payload)
-        return try await MessagesAPI.stream(
-            request: request,
-            onText: { delta in
-                Task { @MainActor [weak self] in self?.streamPreview += delta }
-            },
-            onReasoning: { delta in
-                Task { @MainActor [weak self] in self?.reasoningPreview += delta }
+        var request = MessagesAPI.request(url: url, apiKey: key, body: payload)
+        // 看门狗 120 秒先动手；URLSession 自己的数据间隔超时放到 180 秒，别抢在它前面。
+        request.timeoutInterval = 180
+        runLog("request: url=\(url.absoluteString) model=\(model) effort=\(reasoningEffort)")
+
+        let heartbeat = StreamHeartbeat()
+        let flags = StreamDeltaFlags()
+        let box = StreamTurnBox()
+        let streamSession = Self.streamingSession
+
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    let turn = try await MessagesAPI.stream(
+                        request: request,
+                        session: streamSession,
+                        onLine: { heartbeat.touch() },
+                        onResponse: { code in
+                            Task { @MainActor [weak self] in self?.runLog("response: status=\(code)") }
+                        },
+                        onText: { delta in
+                            if flags.firstText() {
+                                Task { @MainActor [weak self] in self?.runLog("firstDelta: text") }
+                            }
+                            Task { @MainActor [weak self] in self?.streamPreview += delta }
+                        },
+                        onReasoning: { delta in
+                            if flags.firstReasoning() {
+                                Task { @MainActor [weak self] in self?.runLog("firstDelta: reasoning") }
+                            }
+                            Task { @MainActor [weak self] in self?.reasoningPreview += delta }
+                        }
+                    )
+                    box.store(turn)
+                }
+                group.addTask {
+                    while true {
+                        do {
+                            try await Task.sleep(nanoseconds: 5_000_000_000)
+                        } catch {
+                            return
+                        }
+                        if heartbeat.idleSeconds() >= 120 {
+                            throw MessagesAPI.Failure(
+                                message: "120 秒没有收到任何数据，判定连接已死",
+                                retryable: true
+                            )
+                        }
+                    }
+                }
+                try await group.next()
+                group.cancelAll()
             }
-        )
+        } catch {
+            runLog("performChat failed: \(type(of: error)) \(error.localizedDescription)")
+            throw error
+        }
+
+        guard let turn = box.take() else {
+            if Task.isCancelled {
+                runLog("early return at performChat: CancellationError（取消后没有拿到结果）")
+                throw CancellationError()
+            }
+            runLog("early return at performChat: 流异常结束，没有拿到 Turn")
+            throw MessagesAPI.Failure(message: "流异常结束。")
+        }
+        runLog("streamEnd: stop=\(turn.stopReason) in=\(turn.inputTokens) out=\(turn.outputTokens)")
+        return turn
     }
 
     /// 从 `/models` 拉模型列表；失败只提示，不改当前选择。
@@ -797,6 +929,13 @@ final class AppModel: ObservableObject {
 
     /// 插件工具优先：插件注册的名字与内置工具重名时插件会被改名，所以不会撞。
     private func executeTool(name: String, arguments: String) async -> String {
+        runLog("tool: \(name) args=\(arguments.prefix(80))")
+        let output = await executeToolBody(name: name, arguments: arguments)
+        runLog("tool done: \(name) \(output.prefix(80))")
+        return output
+    }
+
+    private func executeToolBody(name: String, arguments: String) async -> String {
         if PluginHost.shared.hasTool(name) {
             do {
                 return try await PluginHost.shared.call(name: name, arguments: arguments)
@@ -1412,4 +1551,63 @@ enum ScenePhaseValue {
     case active
     case inactive
     case background
+}
+
+/// 看门狗心跳：流每读到一行就更新，后台轮询据此判断连接是不是已经死了。
+private final class StreamHeartbeat: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = Date()
+
+    func touch() {
+        lock.lock()
+        last = Date()
+        lock.unlock()
+    }
+
+    func idleSeconds() -> TimeInterval {
+        lock.lock()
+        defer { lock.unlock() }
+        return Date().timeIntervalSince(last)
+    }
+}
+
+/// 每条流只记一次「第一个 text / reasoning delta」。
+private final class StreamDeltaFlags: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sawText = false
+    private var sawReasoning = false
+
+    func firstText() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if sawText { return false }
+        sawText = true
+        return true
+    }
+
+    func firstReasoning() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if sawReasoning { return false }
+        sawReasoning = true
+        return true
+    }
+}
+
+/// 任务组里的两个子任务都不能返回 Turn，所以用一个带锁的盒子把流的结果交出来。
+private final class StreamTurnBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var turn: MessagesAPI.Turn?
+
+    func store(_ turn: MessagesAPI.Turn) {
+        lock.lock()
+        self.turn = turn
+        lock.unlock()
+    }
+
+    func take() -> MessagesAPI.Turn? {
+        lock.lock()
+        defer { lock.unlock() }
+        return turn
+    }
 }
