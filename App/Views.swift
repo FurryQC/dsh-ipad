@@ -2,36 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import PhotosUI
 
-// MARK: - 悬浮面板
-
-/// 所有面板都用这一套：毛玻璃底 + 细描边 + 投影，四周留白，不贴着屏幕边。
-/// 底衬的不透明度用 `@AppStorage` 读同一个键，跟设置页滑杆实时联动（壁纸想露多少由用户定）。
-private struct FloatingPanel: ViewModifier {
-    var radius: CGFloat = 26
-    @AppStorage("dsh.cardOpacity") private var cardOpacity: Double = 0.72
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                    .opacity(cardOpacity)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .shadow(color: Color.black.opacity(0.38), radius: 22, x: 0, y: 10)
-    }
-}
-
-private extension View {
-    func floatingPanel(radius: CGFloat = 26) -> some View {
-        modifier(FloatingPanel(radius: radius))
-    }
-}
-
 // MARK: - 根视图
 
 /// 壁纸铺在最底层；左侧会话栏、右侧对话区都是悬浮卡片，四周离屏幕边缘有距离。
