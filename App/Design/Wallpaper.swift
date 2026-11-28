@@ -22,12 +22,14 @@ struct WallpaperSettings: Codable, Equatable {
     var offsetX: Double = 0
     /// 纵向位移，按屏高的一半归一化，-1...1。
     var offsetY: Double = 0
-    /// 视频循环起点（秒）。导入后按实际时长夹到 0...10。
+    /// 视频循环起点（秒）。导入后按实际时长夹到 0...（时长 - 0.2）。
     var startSecond: Double = 0
     /// 壁纸是不是网页。为 true 时用 WebView 跑 Documents/wallpaper.html，照片和视频都不生效。
     var hasHTML: Bool = false
     /// 用过的壁纸，最新的在前，最多 8 条。文件在 Documents/wallpapers/ 下。
     var history: [WallpaperHistoryItem] = []
+    /// 省电：视频壁纸只解第一帧、点一下才播；网页壁纸的动画暂停。壁纸常驻，默认开。
+    var lowPower: Bool = true
 
     init() {}
 
@@ -42,6 +44,7 @@ struct WallpaperSettings: Codable, Equatable {
         case startSecond
         case hasHTML
         case history
+        case lowPower
     }
 
     /// 旧版本只存了 blur / dim / hasImage。缺的字段补默认值，升级后壁纸不能凭空消失。
@@ -57,6 +60,7 @@ struct WallpaperSettings: Codable, Equatable {
         startSecond = try container.decodeIfPresent(Double.self, forKey: .startSecond) ?? 0
         hasHTML = try container.decodeIfPresent(Bool.self, forKey: .hasHTML) ?? false
         history = try container.decodeIfPresent([WallpaperHistoryItem].self, forKey: .history) ?? []
+        lowPower = try container.decodeIfPresent(Bool.self, forKey: .lowPower) ?? true
     }
 }
 
@@ -149,10 +153,28 @@ final class WallpaperStore: ObservableObject {
     /// 换了一个 html 文件后 WebView 得重新加载：路径不变，靠这个计数触发刷新。
     @Published private(set) var htmlReloadToken = 0
 
-    /// 起点滑杆的上限：最多 10 秒，也绝不越过结尾。
+    /// 起点滑杆的上限：最多到结尾前 0.2 秒，免得循环时反复黑一下。时长还没量出来时先给 10 秒占位。
     var maxStartSecond: Double {
         guard videoDuration > 0.2 else { return 10 }
-        return min(10, max(0, videoDuration - 0.2))
+        return max(0, videoDuration - 0.2)
+    }
+
+    /// App 是否在前台。RootView 跟着 scenePhase 调 setActive(_:)：
+    /// 后台时视频和网页动画都该停，回来再恢复。视图自己读这个值，store 不直接摸播放器。
+    @Published private(set) var isActive = true
+
+    /// 前台/后台切换。已经是这个状态就什么都不做，避免无意义地刷新整条背景。
+    func setActive(_ active: Bool) {
+        guard isActive != active else { return }
+        isActive = active
+    }
+
+    /// 把画面参数调回默认：不放大、不偏移、视频从头开始。模糊/暗化留着，那是可读性设置。
+    func resetTransform() {
+        settings.scale = 1
+        settings.offsetX = 0
+        settings.offsetY = 0
+        settings.startSecond = 0
     }
 
     init() {
@@ -522,19 +544,69 @@ final class WallpaperStore: ObservableObject {
     }
 }
 
+/// 可控播放的视频层。引擎还是 VideoWallpaper.swift 里那个，这里只加"什么时候播"的策略：
+/// 省电或后台时先解出第一帧停住，用户点一下才真正播放。
+/// 点按不能加在 PlayerLayerView 上：那层 UIView 关掉了交互，得用 SwiftUI 的透明盖层接手势。
+struct WallpaperVideoLayer: View {
+    let url: URL
+    let startSecond: Double
+    /// 是否自动播放。省电模式、或 App 不在前台时为 false。
+    let autoPlay: Bool
+    /// 用户点了画面要求播放。外面的状态记住之后 autoPlay 会跟着变。
+    var onUserPlay: (() -> Void)? = nil
+
+    @StateObject private var engine = VideoWallpaperEngine()
+
+    var body: some View {
+        ZStack {
+            PlayerLayerView(player: engine.player)
+
+            if !autoPlay {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onUserPlay?()
+                    }
+            }
+        }
+        .onAppear { applyPlayback() }
+        .onDisappear { engine.pause() }
+        .onChange(of: url) { _ in applyPlayback() }
+        .onChange(of: startSecond) { _ in applyPlayback() }
+        .onChange(of: autoPlay) { _ in applyPlayback() }
+    }
+
+    private func applyPlayback() {
+        if autoPlay {
+            engine.start(url: url, startSecond: startSecond)
+        } else {
+            // 先 start 再 pause：seek 是异步的，不 start 就只剩黑屏，看不到第一帧。
+            engine.start(url: url, startSecond: startSecond)
+            engine.pause()
+        }
+    }
+}
+
 /// 壁纸内容层：照片或视频 + 缩放/位移 + 模糊/暗化。全局背景和设置页预览共用，
 /// 免得两处的变换逻辑各写一遍、调完滑杆预览和实际效果对不上。
 struct WallpaperSurface: View {
     let image: UIImage?
     let videoURL: URL?
     let settings: WallpaperSettings
+    /// 视频是否自动播放。全局背景按"省电/前台"传，设置页预览也跟着这个走。
+    var autoPlay: Bool = true
+    /// 省电模式下用户点了画面要求播放时回调。
+    var onVideoPlay: (() -> Void)? = nil
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
                 ZStack {
                     if let videoURL = videoURL {
-                        VideoWallpaperView(url: videoURL, startSecond: settings.startSecond)
+                        WallpaperVideoLayer(url: videoURL,
+                                            startSecond: settings.startSecond,
+                                            autoPlay: autoPlay,
+                                            onUserPlay: onVideoPlay)
                             .frame(width: proxy.size.width, height: proxy.size.height)
                     } else if let image = image {
                         Image(uiImage: image)
@@ -573,6 +645,9 @@ struct WallpaperSurface: View {
 struct WallpaperBackground<Content: View>: View {
     @ObservedObject private var store: WallpaperStore
 
+    /// 省电模式下点过画面没有。点过之后就不再拦手势，也不再打断播放。
+    @State private var videoTapped = false
+
     private let content: Content
 
     init(store: WallpaperStore = WallpaperStore.shared, @ViewBuilder content: () -> Content) {
@@ -591,22 +666,31 @@ struct WallpaperBackground<Content: View>: View {
         }
     }
 
+    /// 省电模式下视频还没被点过：这时让背景接一次手势，点完就恢复穿透。
+    private var videoNeedsTapToPlay: Bool {
+        store.settings.hasVideo && store.settings.lowPower && !videoTapped && store.isActive
+    }
+
     @ViewBuilder
     private var wallpaper: some View {
         if store.settings.hasHTML {
             HTMLWallpaperLayer(url: store.htmlURLForDisplay,
                                reloadToken: store.htmlReloadToken,
                                blur: store.settings.blur,
-                               dim: store.settings.dim)
+                               dim: store.settings.dim,
+                               paused: !store.isActive || store.settings.lowPower)
                 // 网页自己撑不满时也不能溢出到内容层之外。
                 .clipped()
         } else if store.settings.hasImage {
             WallpaperSurface(image: store.image,
                              videoURL: store.videoURLForPlayback,
-                             settings: store.settings)
+                             settings: store.settings,
+                             autoPlay: store.isActive && !videoNeedsTapToPlay,
+                             onVideoPlay: { videoTapped = true })
                 // 多放大一点点再裁：模糊后四边不会渗出一道浅色描边。
                 .scaleEffect(1.04)
-                .allowsHitTesting(false)
+                // 等用户点一下才开始播的时候，这一层得能接手势；播起来之后照旧穿透。
+                .allowsHitTesting(!videoNeedsTapToPlay)
         } else {
             ZStack {
                 Theme.bgGradient
@@ -638,6 +722,11 @@ struct WallpaperPickerView: View {
     @State private var isLoading = false
     @State private var errorText: String?
     @State private var customPrompt = ""
+    /// 预览里点过视频画面没有。省电模式下点一下才播，跟全局背景一个逻辑。
+    @State private var previewVideoTapped = false
+    /// 手势开始时的基准值。拖动/缩放过程中要按"起点 + 增量"算，不能每帧累加。
+    @State private var pinchBaseScale: Double?
+    @State private var dragBaseOffset: CGPoint?
 
     init(store: WallpaperStore = WallpaperStore.shared,
          onCustomPrompt: ((String) -> Void)? = nil) {
@@ -654,6 +743,7 @@ struct WallpaperPickerView: View {
                 videoSection
                 htmlSection
                 adjustSection
+                lowPowerSection
                 customSection
                 clearSection
             }
@@ -718,45 +808,62 @@ struct WallpaperPickerView: View {
     // MARK: - 各段
 
     /// 实时预览。不在这一页放预览的话，滑杆调了半天要关掉页面才看得到效果。
+    /// 预览区同时是编辑区：双指缩放、拖动，改的直接就是 settings 里那几个参数。
     private var previewSection: some View {
         Section {
-            ZStack {
-                if store.settings.hasHTML {
-                    HTMLWallpaperLayer(url: store.htmlURLForDisplay,
-                                       reloadToken: store.htmlReloadToken,
-                                       blur: store.settings.blur,
-                                       dim: store.settings.dim)
-                } else if store.settings.hasImage {
-                    WallpaperSurface(image: store.image,
-                                     videoURL: store.videoURLForPlayback,
-                                     settings: store.settings)
-                } else {
-                    Theme.bgGradient
-                    Text("还没有自定义壁纸，现在用的是暗色底。")
-                        .font(Theme.body(13))
-                        .foregroundColor(Theme.textTertiary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 24)
-                }
-
-                // 示例文字：壁纸再花，正文也得读得清，预览里就要能验证这一点。
-                if store.hasWallpaper {
-                    VStack {
-                        Spacer(minLength: 0)
-                        HStack {
-                            Text("示例文字")
-                                .font(Theme.title(15))
-                                .foregroundColor(Theme.textPrimary)
-                                .padding(10)
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
+            GeometryReader { proxy in
+                previewContent
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .contentShape(Rectangle())
+                    .gesture(transformGesture(size: proxy.size))
             }
             .frame(height: 170)
             .clipShape(RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous))
             .listRowInsets(EdgeInsets())
             .listRowBackground(Theme.surface)
+        } footer: {
+            Text("预览区可以直接调：双指缩放，按住拖动挑画面。手势和滑杆改的是同一份参数。")
+                .foregroundColor(Theme.textTertiary)
+        }
+    }
+
+    @ViewBuilder
+    private var previewContent: some View {
+        ZStack {
+            if store.settings.hasHTML {
+                HTMLWallpaperLayer(url: store.htmlURLForDisplay,
+                                   reloadToken: store.htmlReloadToken,
+                                   blur: store.settings.blur,
+                                   dim: store.settings.dim,
+                                   paused: !store.isActive || store.settings.lowPower)
+            } else if store.settings.hasImage {
+                WallpaperSurface(image: store.image,
+                                 videoURL: store.videoURLForPlayback,
+                                 settings: store.settings,
+                                 autoPlay: store.isActive && (!store.settings.lowPower || previewVideoTapped),
+                                 onVideoPlay: { previewVideoTapped = true })
+            } else {
+                Theme.bgGradient
+                Text("还没有自定义壁纸，现在用的是暗色底。")
+                    .font(Theme.body(13))
+                    .foregroundColor(Theme.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+
+            // 示例文字：壁纸再花，正文也得读得清，预览里就要能验证这一点。
+            if store.hasWallpaper {
+                VStack {
+                    Spacer(minLength: 0)
+                    HStack {
+                        Text("示例文字")
+                            .font(Theme.title(15))
+                            .foregroundColor(Theme.textPrimary)
+                            .padding(10)
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
         }
     }
 
@@ -978,12 +1085,80 @@ struct WallpaperPickerView: View {
                       binding: $store.settings.offsetY,
                       range: -1...1,
                       valueText: percentText(store.settings.offsetY))
+
+            if store.hasWallpaper {
+                Button {
+                    store.resetTransform()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "arrow.counterclockwise")
+                            .foregroundColor(Theme.accent)
+                        Text("重置画面")
+                            .foregroundColor(Theme.textPrimary)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .listRowBackground(Theme.surface)
+            }
         } header: {
             Text("画面")
         } footer: {
-            Text("模糊和暗化是为了让壁纸上的正文读得清；放大和位移用来挑画面里露出来的部分，预览实时跟着变。")
+            Text("模糊和暗化是为了让壁纸上的正文读得清；放大和位移用来挑画面里露出来的部分，预览实时跟着变。重置只调画面参数，不动模糊和暗化。")
                 .foregroundColor(Theme.textTertiary)
         }
+    }
+
+    /// 省电：视频不自动播放（点一下才播）、网页动画暂停。壁纸常驻，默认开。
+    private var lowPowerSection: some View {
+        Section {
+            Toggle(isOn: $store.settings.lowPower) {
+                HStack(spacing: 10) {
+                    Image(systemName: "battery.25")
+                        .foregroundColor(Theme.accent)
+                    Text("低电量模式")
+                        .foregroundColor(Theme.textPrimary)
+                }
+            }
+            .tint(Theme.accent)
+            .listRowBackground(Theme.surface)
+        } header: {
+            Text("省电")
+        } footer: {
+            Text("开启后视频壁纸只显示第一帧，点一下画面才播；网页壁纸的动画会暂停。App 切到后台时两者都会停，回到前台再恢复。")
+                .foregroundColor(Theme.textTertiary)
+        }
+    }
+
+    /// 预览区手势：双指缩放 + 拖动位移。写回 settings，所以滑杆会跟着动、也会落盘。
+    private func transformGesture(size: CGSize) -> some Gesture {
+        let zoom = MagnificationGesture()
+            .onChanged { value in
+                guard store.settings.hasImage, !store.settings.hasHTML else { return }
+                if pinchBaseScale == nil { pinchBaseScale = store.settings.scale }
+                let base = pinchBaseScale ?? store.settings.scale
+                store.settings.scale = min(3, max(1, base * Double(value)))
+            }
+            .onEnded { _ in
+                pinchBaseScale = nil
+            }
+
+        let pan = DragGesture()
+            .onChanged { value in
+                guard store.settings.hasImage, !store.settings.hasHTML else { return }
+                if dragBaseOffset == nil {
+                    dragBaseOffset = CGPoint(x: store.settings.offsetX, y: store.settings.offsetY)
+                }
+                let base = dragBaseOffset ?? .zero
+                let halfWidth = Double(max(1, size.width)) * 0.5
+                let halfHeight = Double(max(1, size.height)) * 0.5
+                store.settings.offsetX = min(1, max(-1, Double(base.x) + Double(value.translation.width) / halfWidth))
+                store.settings.offsetY = min(1, max(-1, Double(base.y) + Double(value.translation.height) / halfHeight))
+            }
+            .onEnded { _ in
+                dragBaseOffset = nil
+            }
+
+        return zoom.simultaneously(with: pan)
     }
 
     private var clearSection: some View {
