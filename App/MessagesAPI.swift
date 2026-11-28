@@ -21,6 +21,8 @@ enum MessagesAPI {
     /// 协议层失败，统一成给用户看的中文。tool 失败用 Tools 里的 ToolFailure，两者都接 LocalizedError。
     struct Failure: LocalizedError {
         let message: String
+        /// 只有「连接被判死」这类失败值得上层重试；HTTP 4xx、参数错误重试也没用。
+        var retryable = false
         var errorDescription: String? { message }
     }
 
@@ -87,15 +89,21 @@ enum MessagesAPI {
     }
 
     /// 流式解析。回调在读取流的上下文里触发，调用方负责切回主线程。
+    /// `session` 由调用方给（长连接不能用 URLSession.shared 的默认超时）；
+    /// `onLine` 每读到一行就触发一次，给看门狗喂心跳；`onResponse` 拿到 HTTP 状态码。
     static func stream(
         request: URLRequest,
+        session: URLSession = .shared,
+        onLine: (() -> Void)? = nil,
+        onResponse: ((Int) -> Void)? = nil,
         onText: @escaping (String) -> Void,
         onReasoning: @escaping (String) -> Void
     ) async throws -> Turn {
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw Failure(message: "服务器没有返回 HTTP 响应。")
         }
+        onResponse?(http.statusCode)
         guard http.statusCode == 200 else {
             var text = ""
             for try await line in bytes.lines { text += line; if text.count > 4000 { break } }
@@ -107,6 +115,7 @@ enum MessagesAPI {
         var blocks: [Int: Block] = [:]
 
         for try await line in bytes.lines {
+            onLine?()
             guard line.hasPrefix("data:") else { continue }
             let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
             guard !payload.isEmpty, payload != "[DONE]" else { continue }
