@@ -13,6 +13,7 @@ struct SettingsPage: View {
     @State private var showPlugins = false
     @State private var showWatch = false
     @State private var showImport = false
+    @State private var showRunLog = false
     @State private var showCustomPrompt = false
     @State private var customPrompt = ""
     @State private var mounts: [MountedFolder] = []
@@ -32,6 +33,7 @@ struct SettingsPage: View {
                         glassSection
                         fileSection
                         agentSection
+                        diagnosticSection
                         credentialSection
                         footerSection
                     }
@@ -72,6 +74,9 @@ struct SettingsPage: View {
         .sheet(isPresented: $showImport) {
             ImportView()
                 .environmentObject(model)
+        }
+        .sheet(isPresented: $showRunLog) {
+            RunLogView(model: model)
         }
         .alert("API key 没存上", isPresented: Binding(get: { keyError != nil }, set: { if !$0 { keyError = nil } })) {
             Button("知道了", role: .cancel) { keyError = nil }
@@ -548,6 +553,36 @@ struct SettingsPage: View {
         }
     }
 
+    // MARK: - 诊断
+
+    private var diagnosticSection: some View {
+        SettingsSection(title: "诊断", note: "任务跑到一半不动时，把这里的日志复制出来就能定位") {
+            SettingsCard {
+                VStack(spacing: 0) {
+                    Button {
+                        showRunLog = true
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("查看运行日志")
+                                .font(.system(size: 15))
+                                .foregroundColor(Theme.textPrimary)
+                            Spacer()
+                            Text("\(model.runLogLines.count) 行")
+                                .font(.system(size: 12))
+                                .foregroundColor(Theme.textTertiary)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(Theme.textTertiary)
+                        }
+                        .padding(.vertical, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
     // MARK: - 凭据
 
     private var credentialSection: some View {
@@ -639,6 +674,50 @@ struct SettingsPage: View {
         let short = info?["CFBundleShortVersionString"] as? String ?? "?"
         let build = info?["CFBundleVersion"] as? String ?? "?"
         return "\(short) (\(build))"
+    }
+}
+
+/// 运行日志查看页：任务跑到一半不动时，用户可以复制整段日志发出来。
+struct RunLogView: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    var body: some View {
+        NavigationView {
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                ScrollView {
+                    Text(model.runLogLines.isEmpty ? "还没有运行日志。跑一次任务再回来。" : model.runLogLines.joined(separator: "\n"))
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(Theme.textSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .textSelection(.enabled)
+                }
+            }
+            .navigationTitle("运行日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                        .foregroundColor(Theme.accent)
+                }
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
+                    Button(copied ? "已复制" : "复制全部") {
+                        UIPasteboard.general.string = model.runLogLines.joined(separator: "\n")
+                        copied = true
+                    }
+                    .foregroundColor(Theme.accent)
+                    Button("清空") {
+                        model.clearRunLog()
+                        copied = false
+                    }
+                    .foregroundColor(Theme.danger)
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
     }
 }
 
