@@ -95,27 +95,31 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
         )
     }
 
-    /// 背板：把画布尺寸的活体视图按全局坐标对到卡片左上角，裁成卡片大小，再进着色器。
+    /// 背板：把画布尺寸的活体视图按全局坐标对到卡片左上角，**外扩一圈**后进着色器。
+    /// 外扩是为了让着色器能采样到卡片外面的真实画面（否则边缘没有折射）。
+    private let bleed: CGFloat = 48
+
     private func plate(cardSize: CGSize, cardFrame: CGRect) -> some View {
         let corner = min(radius, min(cardSize.width, cardSize.height) * 0.5)
         let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
         // 卡片左上角在画布坐标里的位置：负偏移就是“把屏幕钉在卡片背后”。
         let dx = canvas.origin.x - cardFrame.minX
         let dy = canvas.origin.y - cardFrame.minY
+        let expanded = CGSize(width: cardSize.width + bleed * 2, height: cardSize.height + bleed * 2)
 
         return ZStack(alignment: .topLeading) {
             backdrop
                 .frame(width: canvas.size.width, height: canvas.size.height)
-                .offset(x: dx, y: dy)
+                .offset(x: dx + bleed, y: dy + bleed)
         }
-        .frame(width: cardSize.width, height: cardSize.height, alignment: .topLeading)
-        .clipped()
-        // 模糊放在裁到卡片之后：只糊卡片这一小块，而不是每张卡都糊一整屏。
-        // 糊的是实时视图，不是预烘焙图片。
+        .frame(width: expanded.width, height: expanded.height, alignment: .topLeading)
+        // 把外扩画布往左上推回卡片位置：卡片本体仍然正好压在 content 背后。
+        .offset(x: -bleed, y: -bleed)
         .blur(radius: max(0, frostRadius))
         .modifier(
             LiquidGlassShader(
                 size: cardSize,
+                bleed: bleed,
                 radius: corner,
                 refraction: refraction,
                 dispersion: dispersion,
@@ -134,6 +138,7 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
 /// 把背板交给 Metal 着色器。低版本没有 layerEffect，原样返回。
 private struct LiquidGlassShader: ViewModifier {
     let size: CGSize
+    let bleed: CGFloat
     let radius: CGFloat
     let refraction: Double
     let dispersion: Double
@@ -149,7 +154,7 @@ private struct LiquidGlassShader: ViewModifier {
     @ViewBuilder
     private func shaderEffect<Base: View>(_ base: Base) -> some View {
         if #available(iOS 17.0, *) {
-            base.layerEffect(shader, maxSampleOffset: CGSize(width: 72, height: 72))
+            base.layerEffect(shader, maxSampleOffset: CGSize(width: 120, height: 120))
         } else {
             base
         }
@@ -160,6 +165,7 @@ private struct LiquidGlassShader: ViewModifier {
         // 参数顺序必须和 LiquidGlass.metal 里 dshLiquidGlass 的签名一致。
         ShaderLibrary.default.dshLiquidGlass(
             .float2(Float(size.width), Float(size.height)),
+            .float(Float(bleed)),
             .float(Float(radius)),
             .float(Float(refraction)),
             .float(Float(dispersion)),
