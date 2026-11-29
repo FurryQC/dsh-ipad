@@ -273,17 +273,17 @@ private struct GlassBackdrop: View {
 }
 
 /// 卡片背板。两条分支共用同一个「卡片不透明度」：
-/// legacy 是薄材质整块压 opacity，liquid 是材质按卡片值收浓再叠高光。
+/// legacy 是薄材质整块压 opacity，liquid 是活体壁纸实时折射再按卡片值收浓。
 struct DshGlass: ViewModifier {
     @ObservedObject private var store: GlassStore
-    /// 液态玻璃要折射的就是这张壁纸，壁纸换了面板得跟着换。
+    /// 液态玻璃的折射源。壁纸换了、视频动了，面板里的折射跟着动。
     @ObservedObject private var wallpaper: WallpaperStore
     /// 只用来在 UserDefaults 里的值变化时叫醒重绘，实际取值见 cardOpacity。
     @AppStorage("dsh.cardOpacity") private var storedCardOpacity: Double = 0.72
     private let radius: CGFloat
-    /// 折射源的覆盖值。设置页预览没有真壁纸，会传一张自己画的纹理进来。
-    private let image: UIImage?
 
+    /// image 是旧接口，只为设置页预览那个调用点还能编译。
+    /// 折射源已经换成实时壁纸视图，预渲染图片不再进 layerEffect。
     init(radius: CGFloat = 26,
          image: UIImage? = nil,
          store: GlassStore = GlassStore.shared,
@@ -291,7 +291,7 @@ struct DshGlass: ViewModifier {
         _store = ObservedObject(wrappedValue: store)
         _wallpaper = ObservedObject(wrappedValue: wallpaper)
         self.radius = radius
-        self.image = image
+        _ = image
     }
 
     private var settings: GlassSettings { store.settings }
@@ -305,6 +305,16 @@ struct DshGlass: ViewModifier {
     private var cardOpacity: Double {
         let raw = UserDefaults.standard.object(forKey: "dsh.cardOpacity") as? Double
         return min(1, max(0.15, raw ?? storedCardOpacity))
+    }
+
+    /// 照片壁纸才在实时视图上再叠一层模糊；视频 / 网页层自己处理模糊，
+    /// 给它们加 SwiftUI blur 既糊不动，又白白多一层全屏离屏渲染。
+    private var frostRadius: CGFloat {
+        let wallpaperSettings = wallpaper.settings
+        if wallpaperSettings.hasVideo || wallpaperSettings.hasHTML {
+            return 0
+        }
+        return min(9, max(0, CGFloat(settings.blur) * 0.4))
     }
 
     func body(content: Content) -> some View {
@@ -353,7 +363,7 @@ struct DshGlass: ViewModifier {
 
     @ViewBuilder
     private func liquidSurface(_ content: Content) -> some View {
-        if settings.mode == .off || !LiquidGlassCard<EmptyView>.isAvailable {
+        if settings.mode == .off || !LiquidGlassSupport.isAvailable {
             // 关档就是一块不透明面板；iOS 17 以下没有 layerEffect，也只能退回材质。
             content.background(
                 GlassBackdrop(
@@ -363,22 +373,27 @@ struct DshGlass: ViewModifier {
                 )
             )
         } else {
+            // backdrop 是活着的壁纸视图，不是截图：卡片量出自己在全屏里的位置后，
+            // LiquidGlassCard 把整块屏幕大小的壁纸平移对齐到卡片左上角，再交给 layerEffect 实时位移。
             LiquidGlassCard(
-                image: image ?? wallpaper.image,
                 radius: radius,
                 tint: settings.tintColor,
                 tintAmount: settings.tintAmount,
                 refraction: settings.refraction,
                 dispersion: settings.dispersion,
-                blur: settings.blur,
+                frostRadius: frostRadius,
                 noise: settings.noise,
                 strength: glassStrength,
                 // 卡片不透明度从「整块材质压暗」改成「背板透一点」：玻璃太透会和背后的
                 // 真壁纸叠出重影，所以最低只压到 0.55。
-                opacity: 0.55 + 0.45 * cardOpacity
-            ) {
-                content
-            }
+                opacity: 0.55 + 0.45 * cardOpacity,
+                backdrop: {
+                    GlassLiveWallpaper(store: wallpaper)
+                },
+                content: {
+                    content
+                }
+            )
         }
     }
 
@@ -395,10 +410,67 @@ struct DshGlass: ViewModifier {
     }
 }
 
+/// 卡片背后的活体壁纸。跟 WallpaperBackground 用同一套渲染分支，
+/// 但不带内容、不吃点击：它只负责给 layerEffect 提供实时像素。
+private struct GlassLiveWallpaper: View {
+    @ObservedObject var store: WallpaperStore
+
+    var body: some View {
+        ZStack {
+            Theme.bg
+            wallpaper
+        }
+        .clipped()
+        .allowsHitTesting(false)
+    }
+
+    /// 照片的折射源：壁纸层自己的模糊关掉，让 LiquidGlassCard 的 frostRadius 成为唯一一层模糊。
+    /// 否则卡片里的折射源会比屏幕上的壁纸糊一倍。视频不能这么干：它的模糊是盖上去的毛玻璃。
+    private var photoBackdropSettings: WallpaperSettings {
+        var settings = store.settings
+        if !settings.hasVideo {
+            settings.blur = 0
+        }
+        return settings
+    }
+
+    @ViewBuilder
+    private var wallpaper: some View {
+        if store.settings.hasHTML {
+            HTMLWallpaperLayer(
+                url: store.htmlURLForDisplay,
+                reloadToken: store.htmlReloadToken,
+                blur: store.settings.blur,
+                dim: store.settings.dim,
+                paused: !store.isActive || store.settings.lowPower
+            )
+        } else if store.settings.hasImage {
+            WallpaperSurface(
+                image: store.image,
+                videoURL: store.videoURLForPlayback,
+                settings: photoBackdropSettings,
+                autoPlay: store.isActive && !store.settings.lowPower,
+                onVideoPlay: nil
+            )
+            .scaleEffect(1.04)
+        } else {
+            ZStack {
+                Theme.bgGradient
+                RadialGradient(
+                    colors: [Theme.accent.opacity(0.10), Theme.accent.opacity(0.0)],
+                    center: .top,
+                    startRadius: 0,
+                    endRadius: 620
+                )
+            }
+        }
+    }
+}
+
 extension View {
     /// 给内容垫一块卡片背板，按玻璃设置里的风格走模糊或液态玻璃。
     /// radius 跟着内容的圆角走，边缘才对得上。
-    /// image 是折射源，只有设置页预览这种没有真壁纸的地方才传。
+    /// image 只为兼容旧的调用处保留；液态玻璃的折射源现在是实时壁纸视图。
     func dshGlass(radius: CGFloat = 26, image: UIImage? = nil) -> some View {
         modifier(DshGlass(radius: radius, image: image))
     }
