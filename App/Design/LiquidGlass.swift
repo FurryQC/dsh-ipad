@@ -46,12 +46,8 @@ enum LiquidGlassSupport {
 /// 也不会截走任何点击。
 struct LiquidGlassCard<Backdrop: View, Content: View>: View {
     private let radius: CGFloat
-    private let tint: Color
-    private let tintAmount: Double
     private let refraction: Double
-    private let dispersion: Double
-    private let noise: Double
-    private let strength: Double
+    private let blurAmount: Double
     private let canvas: GlassBackdropCanvas
     private let backdrop: Backdrop
     private let content: Content
@@ -61,25 +57,22 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
     private static var bleed: CGFloat { 56 }
 
     init(radius: CGFloat = 26,
-         tint: Color = Color.white,
-         tintAmount: Double = 0.06,
          refraction: Double = 0.55,
-         dispersion: Double = 0.45,
-         noise: Double = 0.06,
-         strength: Double = 0.85,
+         blurAmount: Double = 0.2,
          canvas: GlassBackdropCanvas = .screen,
          @ViewBuilder backdrop: () -> Backdrop,
          @ViewBuilder content: () -> Content) {
         self.radius = radius
-        self.tint = tint
-        self.tintAmount = tintAmount
         self.refraction = refraction
-        self.dispersion = dispersion
-        self.noise = noise
-        self.strength = strength
+        self.blurAmount = blurAmount
         self.canvas = canvas
         self.backdrop = backdrop()
         self.content = content()
+    }
+
+    /// 模糊半径。0 完全清晰，1 对应 16 点，和设置页的百分比一一对应。
+    private var blurRadius: CGFloat {
+        CGFloat(min(1, max(0, blurAmount))) * 16
     }
 
     var body: some View {
@@ -109,6 +102,9 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
             backdrop
                 .frame(width: canvas.size.width, height: canvas.size.height)
                 .offset(x: dx, y: dy)
+                // 模糊在进着色器之前做：折射采样的是已经糊过的壁纸。
+                // opaque 让边缘颜色外延，外扩那一圈不会吸进透明像素。
+                .blur(radius: blurRadius, opaque: true)
         }
         .frame(width: plateSize.width, height: plateSize.height, alignment: .topLeading)
         .modifier(
@@ -118,12 +114,7 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
                 // 壁纸（屏幕）矩形在背板局部坐标里的位置，着色器用它夹住采样点。
                 sourceRect: CGRect(x: dx, y: dy, width: canvas.size.width, height: canvas.size.height),
                 radius: corner,
-                refraction: refraction,
-                dispersion: dispersion,
-                noise: noise,
-                tint: tint,
-                tintAmount: tintAmount,
-                strength: strength
+                refraction: refraction
             )
         )
         // 着色器把卡片对齐在画布中心；把整块画布推回卡片自己的位置。
@@ -139,11 +130,6 @@ private struct LiquidGlassShader: ViewModifier {
     let sourceRect: CGRect
     let radius: CGFloat
     let refraction: Double
-    let dispersion: Double
-    let noise: Double
-    let tint: Color
-    let tintAmount: Double
-    let strength: Double
 
     func body(content: Content) -> some View {
         shaderEffect(content)
@@ -172,11 +158,7 @@ private struct LiquidGlassShader: ViewModifier {
                 Float(sourceRect.height)
             ),
             .float(Float(radius)),
-            .float2(Float(refraction), Float(dispersion)),
-            .float(Float(noise)),
-            .color(tint),
-            .float(Float(tintAmount)),
-            .float(Float(strength))
+            .float(Float(refraction))
         )
     }
 }
