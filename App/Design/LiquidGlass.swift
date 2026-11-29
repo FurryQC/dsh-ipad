@@ -1,114 +1,122 @@
 import SwiftUI
 import UIKit
 
-/// 真·液态玻璃卡片：内容 + 一块会折射的背景板。
+/// 背板画布：卡片背后那块“屏幕”在全局坐标里的原点与尺寸。
 ///
-/// 做法：把 App 自己画的壁纸在卡片范围内居中裁一块当"背景"，交给
-/// `LiquidGlass.metal` 的 `dshLiquidGlass` 做透镜位移、色散、边缘亮线、内阴影和噪点，
-/// 走 SwiftUI 的 layerEffect（iOS 17+），不需要自建 MTKView。
-///
-/// 背景图拿不到的情况（视频壁纸、HTML 壁纸、或者还没设壁纸）：用系统材质当真背景模糊，
-/// 折射归零，但高光、亮边、内阴影、色散、噪点仍然走同一个着色器 —— 不能退回纯毛玻璃。
-struct LiquidGlassCard<Content: View>: View {
-    private let image: UIImage?
-    private let radius: CGFloat
-    private let tint: Color
-    private let tintAmount: Double
-    private let refraction: Double
-    private let dispersion: Double
-    private let blur: Double
-    private let noise: Double
-    private let strength: Double
-    /// 背板整体不透明度。玻璃本身有厚度，这里只用来微调，别压到透出重影。
-    private let opacity: Double
-    private let content: Content
+/// 卡片只知道自己被放在屏幕的哪一块。把整块画布尺寸的活体壁纸视图按这个原点平移，
+/// 卡片背景就正好对上屏幕里真实壁纸的同一块区域 —— 壁纸在动，卡片里的折射也跟着动。
+struct GlassBackdropCanvas {
+    var origin: CGPoint
+    var size: CGSize
 
-    init(image: UIImage?,
-         radius: CGFloat = 26,
-         tint: Color = Color.white,
-         tintAmount: Double = 0.06,
-         refraction: Double = 0.55,
-         dispersion: Double = 0.45,
-         blur: Double = 18,
-         noise: Double = 0.22,
-         strength: Double = 0.85,
-         opacity: Double = 1,
-         @ViewBuilder content: () -> Content) {
-        self.image = image
-        self.radius = radius
-        self.tint = tint
-        self.tintAmount = tintAmount
-        self.refraction = refraction
-        self.dispersion = dispersion
-        self.blur = blur
-        self.noise = noise
-        self.strength = strength
-        self.opacity = opacity
-        self.content = content()
+    /// 整屏。壁纸层铺满窗口，卡片背景按窗口尺寸对齐。
+    static var screen: GlassBackdropCanvas {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let scene = scenes.first {
+            let size = scene.coordinateSpace.bounds.size
+            if size.width > 1, size.height > 1 {
+                return GlassBackdropCanvas(origin: .zero, size: size)
+            }
+        }
+        // 正常上屏时一定有场景；这里只是让离屏渲染不至于拿不到尺寸。
+        return GlassBackdropCanvas(origin: .zero, size: CGSize(width: 1024, height: 768))
     }
+}
 
-    /// layerEffect 是 iOS 17 才有的。低了就没有折射，调用方要退回材质背板。
+/// layerEffect 是 iOS 17 才有的。独立成非泛型入口，调用方不用写泛型参数。
+enum LiquidGlassSupport {
     static var isAvailable: Bool {
         if #available(iOS 17.0, *) {
             return true
         }
         return false
     }
+}
+
+/// 真·液态玻璃卡片：内容 + 一块实时折射的玻璃背板。
+///
+/// 折射源不是预渲染图片，而是调用方传进来的**活体视图**（通常是当前壁纸的完整视图）。
+/// 做法：卡片量出自己的全局位置，把整块画布尺寸的活体视图平移到卡片背后，
+/// 交给 `LiquidGlass.metal` 的 `dshLiquidGlass` 实时做透镜位移、色散、边缘亮线、
+/// 内阴影和噪点。参数顺序和 metal 里的签名一一对应，不能动。
+///
+/// 层序固定：content 在最上，背板在 content 的 `.background` 里；背板整体
+/// `allowsHitTesting(false)`，全屏画布先裁到卡片矩形再进 layerEffect，
+/// 不会溢出卡片，也不会截走任何点击。
+struct LiquidGlassCard<Backdrop: View, Content: View>: View {
+    private let radius: CGFloat
+    private let tint: Color
+    private let tintAmount: Double
+    private let refraction: Double
+    private let dispersion: Double
+    /// 实时背景在进着色器前额外加的一层 SwiftUI 模糊（点是实时视图，不是预烘焙图片）。
+    /// 视频 / 网页层由 WallpaperSurface / HTMLWallpaperLayer 自己处理模糊，这里传 0。
+    private let frostRadius: CGFloat
+    private let noise: Double
+    private let strength: Double
+    /// 背板整体不透明度。玻璃本身有厚度，这里只用来微调，别压到透出重影。
+    private let opacity: Double
+    private let canvas: GlassBackdropCanvas
+    private let backdrop: Backdrop
+    private let content: Content
+
+    init(radius: CGFloat = 26,
+         tint: Color = Color.white,
+         tintAmount: Double = 0.06,
+         refraction: Double = 0.55,
+         dispersion: Double = 0.45,
+         frostRadius: CGFloat = 0,
+         noise: Double = 0.22,
+         strength: Double = 0.85,
+         opacity: Double = 1,
+         canvas: GlassBackdropCanvas = .screen,
+         @ViewBuilder backdrop: () -> Backdrop,
+         @ViewBuilder content: () -> Content) {
+        self.radius = radius
+        self.tint = tint
+        self.tintAmount = tintAmount
+        self.refraction = refraction
+        self.dispersion = dispersion
+        self.frostRadius = frostRadius
+        self.noise = noise
+        self.strength = strength
+        self.opacity = opacity
+        self.canvas = canvas
+        self.backdrop = backdrop()
+        self.content = content()
+    }
 
     var body: some View {
         content.background(
             GeometryReader { proxy in
-                plate(size: proxy.size)
+                plate(cardSize: proxy.size, cardFrame: proxy.frame(in: .global))
             }
+            .allowsHitTesting(false)
         )
     }
 
-    /// 预模糊半径。厚度调大时背景更糊，但不能糊到看不出位移 —— 9pt 是上限。
-    private var frostRadius: CGFloat {
-        min(9, max(0, CGFloat(blur) * 0.4))
-    }
+    /// 背板：把画布尺寸的活体视图按全局坐标对到卡片左上角，裁成卡片大小，再进着色器。
+    private func plate(cardSize: CGSize, cardFrame: CGRect) -> some View {
+        let corner = min(radius, min(cardSize.width, cardSize.height) * 0.5)
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        // 卡片左上角在画布坐标里的位置：负偏移就是“把屏幕钉在卡片背后”。
+        let dx = canvas.origin.x - cardFrame.minX
+        let dy = canvas.origin.y - cardFrame.minY
 
-    @ViewBuilder
-    private func plate(size: CGSize) -> some View {
-        if let image = image, size.width > 4, size.height > 4 {
-            refractingPlate(size: size, refraction: refraction) {
-                ZStack {
-                    // 壁纸带透明像素时不能漏底，垫一层主题底色。
-                    Rectangle()
-                        .fill(Theme.surface)
-
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: size.width, height: size.height)
-                        .blur(radius: frostRadius)
-                        .clipped()
-                }
-            }
-        } else {
-            refractingPlate(size: size, refraction: 0) {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-            }
+        return ZStack(alignment: .topLeading) {
+            backdrop
+                .frame(width: canvas.size.width, height: canvas.size.height)
+                .offset(x: dx, y: dy)
         }
-    }
-
-    private func refractingPlate<Backdrop: View>(size: CGSize,
-                                                 refraction: Double,
-                                                 @ViewBuilder backdrop: () -> Backdrop) -> some View {
-        ZStack {
-            backdrop()
-
-            Rectangle()
-                .fill(tint)
-                .opacity(min(0.3, max(0, tintAmount)))
-        }
-        .frame(width: size.width, height: size.height)
+        .frame(width: cardSize.width, height: cardSize.height, alignment: .topLeading)
         .clipped()
+        // 模糊放在裁到卡片之后：只糊卡片这一小块，而不是每张卡都糊一整屏。
+        // 糊的是实时视图，不是预烘焙图片。
+        .blur(radius: max(0, frostRadius))
         .modifier(
             LiquidGlassShader(
-                size: size,
-                radius: min(radius, min(size.width, size.height) * 0.5),
+                size: cardSize,
+                radius: corner,
                 refraction: refraction,
                 dispersion: dispersion,
                 noise: noise,
@@ -117,11 +125,13 @@ struct LiquidGlassCard<Content: View>: View {
                 strength: strength
             )
         )
+        .clipShape(shape)
         .opacity(min(1, max(0.5, opacity)))
+        .allowsHitTesting(false)
     }
 }
 
-/// 把背景板交给 Metal 着色器。低版本没有 layerEffect，原样返回。
+/// 把背板交给 Metal 着色器。低版本没有 layerEffect，原样返回。
 private struct LiquidGlassShader: ViewModifier {
     let size: CGSize
     let radius: CGFloat
