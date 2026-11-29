@@ -43,15 +43,15 @@ struct GlassSettings: Codable, Equatable {
     var tint: String = "neutral"
     /// 染色浓度 0...0.3。玻璃可以有颜色，但不能盖住壁纸。
     var tintAmount: Double = 0.06
-    /// 材质厚度档位 0...40（6 薄 / 18 中 / 32 厚）。legacy 风格用它挑 Material 档位；
-    /// 液态玻璃用它决定预模糊半径和折射带的厚度。不是系统模糊的精确半径 —— SwiftUI 不开放那个参数。
+    /// 材质厚度档位 0...40（6 薄 / 18 中 / 32 厚）。只给 legacy 风格挑 Material 档位；
+    /// 液态玻璃保持背板清晰，不用它。
     var blur: Double = 18
     /// 折射强度 0...1：边缘把背景往里弯多少。真液态玻璃的核心参数，0 就只剩高光。
     var refraction: Double = 0.55
     /// 色散 0...1：RGB 三通道错开多少，边缘会有一圈很淡的彩虹边。
     var dispersion: Double = 0.45
-    /// 噪点 0...1：磨砂颗粒。0 是抛光玻璃，1 是明显的砂面。
-    var noise: Double = 0.22
+    /// 噪点 0...1：极轻的屏幕颗粒，用来压色带，不是磨砂。0 是完全干净的折射。
+    var noise: Double = 0.06
 
     init() {}
 
@@ -82,7 +82,7 @@ struct GlassSettings: Codable, Equatable {
     /// 风格说明，放在二选一下面。
     var styleSummary: String {
         if isLiquid {
-            return "液态玻璃：Metal 对着壁纸做边缘折射和色散，再叠高光、亮边、内阴影和噪点，下面这些参数都能调。"
+            return "液态玻璃：Metal 对着壁纸做边缘折射和色散，再叠高光和亮边，中间保持清晰，下面这些参数都能调。"
         }
         return "模糊：一块薄材质加一道白边，就是最早的观感。只有「卡片不透明度」影响它，没有其它参数。"
     }
@@ -112,7 +112,7 @@ struct GlassSettings: Codable, Equatable {
         // b39 才有的三个参数。旧存档没有它们，补默认值就行。
         refraction = try container.decodeIfPresent(Double.self, forKey: .refraction) ?? 0.55
         dispersion = try container.decodeIfPresent(Double.self, forKey: .dispersion) ?? 0.45
-        noise = try container.decodeIfPresent(Double.self, forKey: .noise) ?? 0.22
+        noise = try container.decodeIfPresent(Double.self, forKey: .noise) ?? 0.06
     }
 }
 
@@ -272,8 +272,8 @@ private struct GlassBackdrop: View {
     }
 }
 
-/// 卡片背板。两条分支共用同一个「卡片不透明度」：
-/// legacy 是薄材质整块压 opacity，liquid 是活体壁纸实时折射再按卡片值收浓。
+/// 卡片背板。legacy 分支和 liquid 的关档共用「卡片不透明度」；
+/// liquid 开档是实时折射，卡片本身不透明（半透明会和背后的真壁纸叠出黑边）。
 struct DshGlass: ViewModifier {
     @ObservedObject private var store: GlassStore
     /// 液态玻璃的折射源。壁纸换了、视频动了，面板里的折射跟着动。
@@ -305,16 +305,6 @@ struct DshGlass: ViewModifier {
     private var cardOpacity: Double {
         let raw = UserDefaults.standard.object(forKey: "dsh.cardOpacity") as? Double
         return min(1, max(0.15, raw ?? storedCardOpacity))
-    }
-
-    /// 液态玻璃内部必须清晰（模糊是"磨砂"，不是玻璃）；这里最多留 0.8pt 的极轻微柔化，
-    /// 真正让边缘变形的是着色器里的位移，不是模糊。视频 / 网页层自己有模糊处理，返回 0。
-    private var frostRadius: CGFloat {
-        let wallpaperSettings = wallpaper.settings
-        if wallpaperSettings.hasVideo || wallpaperSettings.hasHTML {
-            return 0
-        }
-        return min(0.8, max(0, CGFloat(settings.blur) * 0.04))
     }
 
     func body(content: Content) -> some View {
@@ -374,19 +364,16 @@ struct DshGlass: ViewModifier {
             )
         } else {
             // backdrop 是活着的壁纸视图，不是截图：卡片量出自己在全屏里的位置后，
-            // LiquidGlassCard 把整块屏幕大小的壁纸平移对齐到卡片左上角，再交给 layerEffect 实时位移。
+            // LiquidGlassCard 把屏幕大小的壁纸平移对齐到卡片背后，再交给 layerEffect 实时位移。
+            // 玻璃是不透明透镜，不再按「卡片不透明度」压 alpha —— 否则阴影和背板会透上来发黑。
             LiquidGlassCard(
                 radius: radius,
                 tint: settings.tintColor,
                 tintAmount: settings.tintAmount,
                 refraction: settings.refraction,
                 dispersion: settings.dispersion,
-                frostRadius: frostRadius,
                 noise: settings.noise,
                 strength: glassStrength,
-                // 卡片不透明度从「整块材质压暗」改成「背板透一点」：玻璃太透会和背后的
-                // 真壁纸叠出重影，所以最低只压到 0.55。
-                opacity: 0.55 + 0.45 * cardOpacity,
                 backdrop: {
                     GlassLiveWallpaper(store: wallpaper)
                 },
@@ -424,8 +411,8 @@ private struct GlassLiveWallpaper: View {
         .allowsHitTesting(false)
     }
 
-    /// 照片的折射源：壁纸层自己的模糊关掉，让 LiquidGlassCard 的 frostRadius 成为唯一一层模糊。
-    /// 否则卡片里的折射源会比屏幕上的壁纸糊一倍。视频不能这么干：它的模糊是盖上去的毛玻璃。
+    /// 照片的折射源：壁纸层自己的模糊关掉。液态玻璃中间不模糊，模糊会被读成磨砂；
+    /// 视频不能这么干：它的模糊是盖上去的毛玻璃。
     private var photoBackdropSettings: WallpaperSettings {
         var settings = store.settings
         if !settings.hasVideo {
