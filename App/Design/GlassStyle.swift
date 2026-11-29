@@ -1,118 +1,34 @@
 import SwiftUI
 import UIKit
 
-/// 液态玻璃的档位。off 退回不透明深色卡片，still 保留卡片轮廓和阴影。
-enum GlassMode: String, CaseIterable, Codable {
-    case off
-    case subtle
-    case strong
-
-    /// 设置页里直接显示的短名。
-    var title: String {
-        switch self {
-        case .off: return "关"
-        case .subtle: return "轻"
-        case .strong: return "强"
-        }
-    }
-
-    /// 档位说明，放在实时预览下面。说清楚它到底改了什么。
-    var summary: String {
-        switch self {
-        case .off:
-            return "不透明深色卡片，不画材质。壁纸完全挡在面板后面。"
-        case .subtle:
-            return "薄玻璃：边缘只有很轻的折射，靠高光和亮边把轮廓提起来，壁纸透上来但内容照样读得清。"
-        case .strong:
-            return "厚玻璃：折射和色散更重，亮边和外发光更明显，像一块压在壁纸上的厚玻璃。"
-        }
-    }
-}
-
 /// 玻璃面板的可调参数。改这里会落 UserDefaults，所有 dshGlass 面板立刻跟着变。
 struct GlassSettings: Codable, Equatable {
     /// 玻璃风格："legacy" 是最早那版模糊；"liquid" 是新的液态玻璃。
     /// 存字符串，缺字段或非法值都按 legacy 处理，升级后不会突然变成另一种观感。
     var style: String = "legacy"
-    /// 档位。只对 liquid 生效。
-    var mode: GlassMode = .subtle
-    /// 精细强度 0...1：同时压材质浓度和高光浓度。
-    /// 注意：这是模拟值，不是 UIBlurEffect 的真实半径 —— SwiftUI 不开放那个参数。
-    var strength: Double = 0.85
-    /// 染色名："neutral" / "blue" / "warm" / "cool"。存字符串，以后加色不用动存档。
-    var tint: String = "neutral"
-    /// 染色浓度 0...0.3。玻璃可以有颜色，但不能盖住壁纸。
-    var tintAmount: Double = 0.06
-    /// 材质厚度档位 0...40（6 薄 / 18 中 / 32 厚）。只给 legacy 风格挑 Material 档位；
-    /// 液态玻璃保持背板清晰，不用它。
-    var blur: Double = 18
-    /// 折射强度 0...1：边缘把背景往里弯多少。真液态玻璃的核心参数，0 就只剩高光。
+    /// 折射强度 0...1：边缘把背景往里弯多少。0 就只剩高光。
     var refraction: Double = 0.55
-    /// 色散 0...1：RGB 三通道错开多少，边缘会有一圈很淡的彩虹边。
-    var dispersion: Double = 0.45
-    /// 噪点 0...1：极轻的屏幕颗粒，用来压色带，不是磨砂。0 是完全干净的折射。
-    var noise: Double = 0.06
+    /// 模糊程度 0...1：0 完全不糊，1 最糊。
+    var blurAmount: Double = 0.2
 
     init() {}
-
-    /// 染色的实际颜色。未知名字按 neutral 处理，坏存档不至于把面板变透明。
-    var tintColor: Color {
-        switch tint {
-        case "blue":
-            return Color(red: 0.36, green: 0.56, blue: 1.0)
-        case "warm":
-            return Color(red: 1.0, green: 0.72, blue: 0.42)
-        case "cool":
-            return Color(red: 0.40, green: 0.86, blue: 0.92)
-        default:
-            return Color(red: 1.0, green: 1.0, blue: 1.0)
-        }
-    }
-
-    /// 设置页用：把当前 blur 映射成「薄 / 中 / 厚」。
-    var thicknessTitle: String {
-        if blur < 10 { return "薄" }
-        if blur < 22 { return "中" }
-        return "厚"
-    }
 
     /// 是否使用新液态玻璃。未知值一律按老的模糊处理。
     var isLiquid: Bool { style == "liquid" }
 
-    /// 风格说明，放在二选一下面。
-    var styleSummary: String {
-        if isLiquid {
-            return "液态玻璃：Metal 对着壁纸做边缘折射和色散，再叠高光和亮边，中间保持清晰，下面这些参数都能调。"
-        }
-        return "模糊：一块薄材质加一道白边，就是最早的观感。只有「卡片不透明度」影响它，没有其它参数。"
-    }
-
     private enum CodingKeys: String, CodingKey {
         case style
-        case mode
-        case strength
-        case tint
-        case tintAmount
-        case blur
         case refraction
-        case dispersion
-        case noise
+        case blurAmount
     }
 
-    /// 早期版本没有这块设置。缺的字段补默认值，升级后不能因为解码失败退回默认值。
+    /// 早期版本没有这块设置。缺的字段补默认值，旧存档里的多余字段直接忽略。
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rawStyle = try container.decodeIfPresent(String.self, forKey: .style)
         style = rawStyle == "liquid" ? "liquid" : "legacy"
-        mode = try container.decodeIfPresent(GlassMode.self, forKey: .mode) ?? .subtle
-        strength = try container.decodeIfPresent(Double.self, forKey: .strength) ?? 0.85
-        tint = try container.decodeIfPresent(String.self, forKey: .tint) ?? "neutral"
-        tintAmount = try container.decodeIfPresent(Double.self, forKey: .tintAmount) ?? 0.06
-        blur = try container.decodeIfPresent(Double.self, forKey: .blur) ?? 18
-        // b39 才有的三个参数。旧存档没有它们，补默认值就行。
         refraction = try container.decodeIfPresent(Double.self, forKey: .refraction) ?? 0.55
-        dispersion = try container.decodeIfPresent(Double.self, forKey: .dispersion) ?? 0.45
-        noise = try container.decodeIfPresent(Double.self, forKey: .noise) ?? 0.06
+        blurAmount = try container.decodeIfPresent(Double.self, forKey: .blurAmount) ?? 0.2
     }
 }
 
@@ -155,14 +71,9 @@ final class GlassStore: ObservableObject {
     }
 }
 
-/// 液态玻璃背板，从下到上四层（legacy 风格不走这里）：
-/// 1. Material —— 系统提供的真实背景模糊，厚度按 settings.blur 挑档；
-/// 2. 染色 —— tintColor 的极淡一层，给面板冷暖；
-/// 3. 斜向高光 —— 左上亮、右下几乎没有，是"玻璃"读起来的关键；
-/// 4. 描边 —— 1px 渐变亮边，strong 档再压一层色边。
+/// 低版本兜底背板：系统不提供 layerEffect 时，液态玻璃退回一层薄材质加细描边。
 /// 阴影放在外面的 DshGlass 里：半透明材质自己带阴影会把影子透进面板。
 private struct GlassBackdrop: View {
-    let settings: GlassSettings
     let radius: CGFloat
     let cardOpacity: Double
 
@@ -170,110 +81,18 @@ private struct GlassBackdrop: View {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
-    private var strength: Double {
-        min(1, max(0, settings.strength))
-    }
-
-    /// 系统只给四档 Material。用厚度值挑档，等于用"材质的深浅"模拟模糊程度。
-    private var material: Material {
-        switch settings.blur {
-        case ..<10: return .ultraThinMaterial
-        case ..<22: return .thinMaterial
-        case ..<32: return .regularMaterial
-        default: return .thickMaterial
-        }
-    }
-
-    /// 材质浓度。cardOpacity 是外观里的总不透明度，strength 是在这个总闸下面再细调。
-    private var materialOpacity: Double {
-        let base = 0.45 + 0.55 * strength
-        let card = min(1, max(0.15, cardOpacity))
-        switch settings.mode {
-        case .off:
-            return 1
-        case .subtle:
-            return card * base
-        case .strong:
-            return card * (0.62 + 0.38 * base)
-        }
-    }
-
-    /// 高光起点。strong 比 subtle 亮一档，和档位说明对得上。
-    private var sheenTop: Double {
-        switch settings.mode {
-        case .off: return 0
-        case .subtle: return 0.05 + 0.09 * strength
-        case .strong: return 0.10 + 0.12 * strength
-        }
-    }
-
-    /// 高光终点压到近乎没有，亮部才会只贴着左上角。
-    private var sheenEnd: Double {
-        settings.mode == .strong ? 0.035 : 0.02
-    }
-
-    private var rimTop: Double {
-        switch settings.mode {
-        case .off: return 0.08
-        case .subtle: return 0.16
-        case .strong: return 0.34
-        }
-    }
-
     var body: some View {
-        if settings.mode == .off {
-            shape
-                .fill(Theme.surface.opacity(0.92))
-                .overlay(
-                    shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 1)
-                )
-        } else {
-            ZStack {
-                shape
-                    .fill(material)
-                    .opacity(materialOpacity)
-
-                shape
-                    .fill(settings.tintColor)
-                    .opacity(min(0.3, max(0, settings.tintAmount)))
-
-                shape
-                    .fill(
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color.white.opacity(sheenTop), location: 0),
-                                .init(color: Color.white.opacity(sheenTop * 0.32), location: 0.46),
-                                .init(color: Color.white.opacity(sheenEnd), location: 1)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-
-                shape.strokeBorder(
-                    LinearGradient(
-                        stops: [
-                            .init(color: Color.white.opacity(rimTop), location: 0),
-                            .init(color: Color.white.opacity(0.12), location: 0.55),
-                            .init(color: Color.white.opacity(0.04), location: 1)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1
-                )
-
-                // strong 档：贴着色相再收一圈边，玻璃的厚度感就出来了。
-                if settings.mode == .strong {
-                    shape.strokeBorder(settings.tintColor.opacity(0.16 * strength), lineWidth: 1.5)
-                }
-            }
-        }
+        shape
+            .fill(.ultraThinMaterial)
+            .opacity(min(1, max(0.15, cardOpacity)))
+            .overlay(
+                shape.strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+            )
     }
 }
 
-/// 卡片背板。legacy 分支和 liquid 的关档共用「卡片不透明度」；
-/// liquid 开档是实时折射，卡片本身不透明（半透明会和背后的真壁纸叠出黑边）。
+/// 卡片背板。legacy 分支用「卡片不透明度」压材质；
+/// liquid 是实时折射，卡片本身不透明（半透明会和背后的真壁纸叠出黑边）。
 struct DshGlass: ViewModifier {
     @ObservedObject private var store: GlassStore
     /// 液态玻璃的折射源。壁纸换了、视频动了，面板里的折射跟着动。
@@ -295,10 +114,6 @@ struct DshGlass: ViewModifier {
     }
 
     private var settings: GlassSettings { store.settings }
-
-    private var strength: Double {
-        min(1, max(0, settings.strength))
-    }
 
     /// 设置页同页拖着滑杆时，@AppStorage 在 fullScreenCover 里不保证同一帧把新值送进 body；
     /// 每次重绘直接从 defaults 取一次，拿到的就是刚写进去的值。
@@ -332,32 +147,18 @@ struct DshGlass: ViewModifier {
             .shadow(color: Color.black.opacity(0.38), radius: 22, x: 0, y: 10)
     }
 
-    /// 新液态玻璃：真折射走 LiquidGlassCard（Metal 位移 + 色散），关档或系统不满足时退回材质背板。
+    /// 新液态玻璃：真折射走 LiquidGlassCard（Metal 位移），系统不满足时退回材质背板。
     private func liquid(_ content: Content) -> some View {
         liquidSurface(content)
-            .shadow(
-                color: Color.black.opacity(settings.mode == .off ? 0.30 : 0.34),
-                radius: settings.mode == .off ? 14 : 20,
-                x: 0,
-                y: settings.mode == .off ? 6 : 9
-            )
-            .shadow(
-                color: settings.mode == .strong
-                    ? settings.tintColor.opacity(0.20 * strength)
-                    : Color.clear,
-                radius: settings.mode == .strong ? 24 : 0,
-                x: 0,
-                y: 0
-            )
+            .shadow(color: Color.black.opacity(0.34), radius: 20, x: 0, y: 9)
     }
 
     @ViewBuilder
     private func liquidSurface(_ content: Content) -> some View {
-        if settings.mode == .off || !LiquidGlassSupport.isAvailable {
-            // 关档就是一块不透明面板；iOS 17 以下没有 layerEffect，也只能退回材质。
+        if !LiquidGlassSupport.isAvailable {
+            // iOS 17 以下没有 layerEffect，只能退回材质。
             content.background(
                 GlassBackdrop(
-                    settings: settings,
                     radius: radius,
                     cardOpacity: cardOpacity
                 )
@@ -368,12 +169,8 @@ struct DshGlass: ViewModifier {
             // 玻璃是不透明透镜，不再按「卡片不透明度」压 alpha —— 否则阴影和背板会透上来发黑。
             LiquidGlassCard(
                 radius: radius,
-                tint: settings.tintColor,
-                tintAmount: settings.tintAmount,
                 refraction: settings.refraction,
-                dispersion: settings.dispersion,
-                noise: settings.noise,
-                strength: glassStrength,
+                blurAmount: settings.blurAmount,
                 backdrop: {
                     GlassLiveWallpaper(store: wallpaper)
                 },
@@ -381,18 +178,6 @@ struct DshGlass: ViewModifier {
                     content
                 }
             )
-        }
-    }
-
-    /// 档位影响的不只是材质浓度：强档的高光更亮、折射带也更实。
-    private var glassStrength: Double {
-        switch settings.mode {
-        case .off:
-            return 0
-        case .subtle:
-            return 0.55 + 0.35 * strength
-        case .strong:
-            return 0.85 + 0.15 * strength
         }
     }
 }
@@ -411,7 +196,7 @@ private struct GlassLiveWallpaper: View {
         .allowsHitTesting(false)
     }
 
-    /// 照片的折射源：壁纸层自己的模糊关掉。液态玻璃中间不模糊，模糊会被读成磨砂；
+    /// 照片的折射源：壁纸层自己的模糊关掉，模糊改由卡片的「模糊程度」参数统一控制；
     /// 视频不能这么干：它的模糊是盖上去的毛玻璃。
     private var photoBackdropSettings: WallpaperSettings {
         var settings = store.settings
