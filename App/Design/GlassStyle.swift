@@ -307,14 +307,14 @@ struct DshGlass: ViewModifier {
         return min(1, max(0.15, raw ?? storedCardOpacity))
     }
 
-    /// 照片壁纸才在实时视图上再叠一层模糊；视频 / 网页层自己处理模糊，
-    /// 给它们加 SwiftUI blur 既糊不动，又白白多一层全屏离屏渲染。
+    /// 液态玻璃内部必须清晰（模糊是"磨砂"，不是玻璃）；这里最多留 0.8pt 的极轻微柔化，
+    /// 真正让边缘变形的是着色器里的位移，不是模糊。视频 / 网页层自己有模糊处理，返回 0。
     private var frostRadius: CGFloat {
         let wallpaperSettings = wallpaper.settings
         if wallpaperSettings.hasVideo || wallpaperSettings.hasHTML {
             return 0
         }
-        return min(9, max(0, CGFloat(settings.blur) * 0.4))
+        return min(0.8, max(0, CGFloat(settings.blur) * 0.04))
     }
 
     func body(content: Content) -> some View {
