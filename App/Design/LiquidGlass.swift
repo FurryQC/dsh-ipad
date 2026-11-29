@@ -36,39 +36,37 @@ enum LiquidGlassSupport {
 /// 真·液态玻璃卡片：内容 + 一块实时折射的玻璃背板。
 ///
 /// 折射源不是预渲染图片，而是调用方传进来的**活体视图**（通常是当前壁纸的完整视图）。
-/// 做法：卡片量出自己的全局位置，把整块画布尺寸的活体视图平移到卡片背后，
-/// 交给 `LiquidGlass.metal` 的 `dshLiquidGlass` 实时做透镜位移、色散、边缘亮线、
-/// 内阴影和噪点。参数顺序和 metal 里的签名一一对应，不能动。
+/// 背板比卡片四周各大 `bleed` 点，再整块交给 `LiquidGlass.metal` 的 `dshLiquidGlass`：
+/// 着色器只用卡片圆角矩形内的像素，边缘那 24 点沿外法线去采样卡片**外面**的画面，
+/// 于是玻璃边上真的能看见被弯折进来的壁纸；中间保持清晰。参数顺序和 metal 里的签名
+/// 一一对应，不能动。
 ///
 /// 层序固定：content 在最上，背板在 content 的 `.background` 里；背板整体
-/// `allowsHitTesting(false)`，全屏画布先裁到卡片矩形再进 layerEffect，
-/// 不会溢出卡片，也不会截走任何点击。
+/// `allowsHitTesting(false)`，外扩的那圈由着色器输出全透明，既不会溢出成黑块，
+/// 也不会截走任何点击。
 struct LiquidGlassCard<Backdrop: View, Content: View>: View {
     private let radius: CGFloat
     private let tint: Color
     private let tintAmount: Double
     private let refraction: Double
     private let dispersion: Double
-    /// 实时背景在进着色器前额外加的一层 SwiftUI 模糊（点是实时视图，不是预烘焙图片）。
-    /// 视频 / 网页层由 WallpaperSurface / HTMLWallpaperLayer 自己处理模糊，这里传 0。
-    private let frostRadius: CGFloat
     private let noise: Double
     private let strength: Double
-    /// 背板整体不透明度。玻璃本身有厚度，这里只用来微调，别压到透出重影。
-    private let opacity: Double
     private let canvas: GlassBackdropCanvas
     private let backdrop: Backdrop
     private let content: Content
+
+    /// 背板比卡片外扩的宽度。要够放下最大折射位移（42 点），否则边缘会采到画布外。
+    /// 着色器里按「画布比卡片大一圈」反推卡片位置，不单独接收这个值 —— 改这里不用改 metal。
+    private static var bleed: CGFloat { 56 }
 
     init(radius: CGFloat = 26,
          tint: Color = Color.white,
          tintAmount: Double = 0.06,
          refraction: Double = 0.55,
          dispersion: Double = 0.45,
-         frostRadius: CGFloat = 0,
-         noise: Double = 0.22,
+         noise: Double = 0.06,
          strength: Double = 0.85,
-         opacity: Double = 1,
          canvas: GlassBackdropCanvas = .screen,
          @ViewBuilder backdrop: () -> Backdrop,
          @ViewBuilder content: () -> Content) {
@@ -77,10 +75,8 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
         self.tintAmount = tintAmount
         self.refraction = refraction
         self.dispersion = dispersion
-        self.frostRadius = frostRadius
         self.noise = noise
         self.strength = strength
-        self.opacity = opacity
         self.canvas = canvas
         self.backdrop = backdrop()
         self.content = content()
@@ -95,31 +91,32 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
         )
     }
 
-    /// 背板：把画布尺寸的活体视图按全局坐标对到卡片左上角，**外扩一圈**后进着色器。
+    /// 背板：把画布尺寸的活体视图按全局坐标对到卡片左上角，**四周外扩 `bleed`** 后进着色器。
     /// 外扩是为了让着色器能采样到卡片外面的真实画面（否则边缘没有折射）。
-    private let bleed: CGFloat = 48
-
     private func plate(cardSize: CGSize, cardFrame: CGRect) -> some View {
+        let bleed = Self.bleed
         let corner = min(radius, min(cardSize.width, cardSize.height) * 0.5)
-        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
-        // 卡片左上角在画布坐标里的位置：负偏移就是“把屏幕钉在卡片背后”。
-        let dx = canvas.origin.x - cardFrame.minX
-        let dy = canvas.origin.y - cardFrame.minY
-        let expanded = CGSize(width: cardSize.width + bleed * 2, height: cardSize.height + bleed * 2)
+        // 屏幕左上角在外扩画布坐标里的位置：先把画布钉在卡片背后，再补上外扩量。
+        let dx = canvas.origin.x - cardFrame.minX + bleed
+        let dy = canvas.origin.y - cardFrame.minY + bleed
+        let plateSize = CGSize(width: cardSize.width + bleed * 2, height: cardSize.height + bleed * 2)
 
         return ZStack(alignment: .topLeading) {
+            // 先铺一层不透明底色：卡片贴着屏幕边时，外扩画布有一部分不在壁纸里，
+            // 这里的采样必须仍有颜色 —— 采到透明像素就是黑边。着色器还会把采样点
+            // 再夹进下面的壁纸矩形，所以这层底色只负责让整块背板不透明。
+            Theme.bg
             backdrop
                 .frame(width: canvas.size.width, height: canvas.size.height)
-                .offset(x: dx + bleed, y: dy + bleed)
+                .offset(x: dx, y: dy)
         }
-        .frame(width: expanded.width, height: expanded.height, alignment: .topLeading)
-        // 把外扩画布往左上推回卡片位置：卡片本体仍然正好压在 content 背后。
-        .offset(x: -bleed, y: -bleed)
-        .blur(radius: max(0, frostRadius))
+        .frame(width: plateSize.width, height: plateSize.height, alignment: .topLeading)
         .modifier(
             LiquidGlassShader(
-                size: cardSize,
-                bleed: bleed,
+                canvasSize: plateSize,
+                cardSize: cardSize,
+                // 壁纸（屏幕）矩形在背板局部坐标里的位置，着色器用它夹住采样点。
+                sourceRect: CGRect(x: dx, y: dy, width: canvas.size.width, height: canvas.size.height),
                 radius: corner,
                 refraction: refraction,
                 dispersion: dispersion,
@@ -129,16 +126,17 @@ struct LiquidGlassCard<Backdrop: View, Content: View>: View {
                 strength: strength
             )
         )
-        .clipShape(shape)
-        .opacity(min(1, max(0.5, opacity)))
+        // 着色器把卡片对齐在画布中心；把整块画布推回卡片自己的位置。
+        .offset(x: -bleed, y: -bleed)
         .allowsHitTesting(false)
     }
 }
 
 /// 把背板交给 Metal 着色器。低版本没有 layerEffect，原样返回。
 private struct LiquidGlassShader: ViewModifier {
-    let size: CGSize
-    let bleed: CGFloat
+    let canvasSize: CGSize
+    let cardSize: CGSize
+    let sourceRect: CGRect
     let radius: CGFloat
     let refraction: Double
     let dispersion: Double
@@ -154,7 +152,8 @@ private struct LiquidGlassShader: ViewModifier {
     @ViewBuilder
     private func shaderEffect<Base: View>(_ base: Base) -> some View {
         if #available(iOS 17.0, *) {
-            base.layerEffect(shader, maxSampleOffset: CGSize(width: 120, height: 120))
+            // 位移最大 42 点，留到 96 点足够覆盖外扩画布内的采样。
+            base.layerEffect(shader, maxSampleOffset: CGSize(width: 96, height: 96))
         } else {
             base
         }
@@ -164,11 +163,16 @@ private struct LiquidGlassShader: ViewModifier {
     private var shader: Shader {
         // 参数顺序必须和 LiquidGlass.metal 里 dshLiquidGlass 的签名一致。
         ShaderLibrary.default.dshLiquidGlass(
-            .float2(Float(size.width), Float(size.height)),
-            .float(Float(bleed)),
+            .float2(Float(canvasSize.width), Float(canvasSize.height)),
+            .float2(Float(cardSize.width), Float(cardSize.height)),
+            .float4(
+                Float(sourceRect.minX),
+                Float(sourceRect.minY),
+                Float(sourceRect.width),
+                Float(sourceRect.height)
+            ),
             .float(Float(radius)),
-            .float(Float(refraction)),
-            .float(Float(dispersion)),
+            .float2(Float(refraction), Float(dispersion)),
             .float(Float(noise)),
             .color(tint),
             .float(Float(tintAmount)),
