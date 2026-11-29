@@ -10,11 +10,10 @@
 // 从下到上：
 // 1. 圆角矩形 SDF —— 只有卡片内输出像素，边界 1 点软过渡抗锯齿；
 // 2. 边缘折射 —— 沿外法线采样，越贴边位移越大，把玻璃外侧的壁纸弯进边缘；
-// 3. 色散 —— 只在边缘带内做 RGB 三通道错位；
-// 4. 提亮 —— 最外 1 点白线 + 左上弧形高光，全部是加法，不压暗；
-// 5. 极轻噪点 —— 防 8bit 色带。
+// 3. 提亮 —— 最外 1 点白线 + 左上弧形高光，全部是加法，不压暗。
 //
-// 中间区域不做任何模糊：背板是活的壁纸视图，本来就是清晰的。
+// 模糊不在这里做：Swift 侧给背板视图加 .blur，着色器只负责位移。
+// 中间区域保持背板原样。
 
 #include <metal_stdlib>
 #include <SwiftUI/SwiftUI_Metal.h>
@@ -27,23 +26,15 @@ static float dshLiquidGlassSDF(float2 p, float2 hs, float r) {
     return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;
 }
 
-static float dshLiquidGlassHash(float2 p) {
-    return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453);
-}
-
 // 参数顺序和 Swift 侧 ShaderLibrary.default.dshLiquidGlass 的调用一一对应：
-// canvasSize, cardSize, sourceRect, radius, optics(refraction, dispersion), noiseAmount, tint, tintAmount, strength。
+// canvasSize, cardSize, sourceRect, radius, refraction。
 [[ stitchable ]] half4 dshLiquidGlass(float2 position,
                                       SwiftUI::Layer layer,
                                       float2 canvasSize,
                                       float2 cardSize,
                                       float4 sourceRect,
                                       float radius,
-                                      float2 optics,
-                                      float noiseAmount,
-                                      half4 tint,
-                                      float tintAmount,
-                                      float strength) {
+                                      float refractionAmount) {
     float2 canvas = max(canvasSize, float2(1.0));
     float2 halfCard = max(cardSize * 0.5, float2(1.0));
     // 卡片在外扩画布里居中（左右上下各多 bleed）。
@@ -84,36 +75,16 @@ static float dshLiquidGlassHash(float2 p) {
     float2 clampLo = min(sourceLo, sourceHi);
     float2 clampHi = max(sourceLo, sourceHi);
 
-    float refraction = clamp(optics.x, 0.0, 1.0);
-    float dispersion = clamp(optics.y, 0.0, 1.0);
+    float refraction = clamp(refractionAmount, 0.0, 1.0);
     float2 samplePos = position + n * (refraction * 42.0 * pow(t, 1.6));
     samplePos = clamp(samplePos, clampLo, clampHi);
 
-    // 色散只在边缘带出现：幅度 0.5~1.2 点（按 dispersion 缩放），向带内快速消失。
-    float split = dispersion * mix(0.5, 1.2, t) * smoothstep(0.0, 0.15, t);
-
-    // 中心只采一次（清晰原图）；边缘带才采三次做 RGB 分离。
-    // 背板本身不透明，先把标量相乘的预乘样本还原成直通色。
-    half3 col = half3(0.0);
-    if (split > 0.01) {
-        half4 sr = layer.sample(clamp(samplePos + n * split, clampLo, clampHi));
-        half4 sg = layer.sample(samplePos);
-        half4 sb = layer.sample(clamp(samplePos - n * split, clampLo, clampHi));
-        col = half3(sr.r / max(sr.a, half(0.001)),
-                    sg.g / max(sg.a, half(0.001)),
-                    sb.b / max(sb.a, half(0.001)));
-    } else {
-        half4 sc = layer.sample(samplePos);
-        col = sc.rgb / max(sc.a, half(0.001));
-    }
-
-    // 染色只带一点冷暖，不压黑。
-    half3 tintRGB = tint.rgb / max(tint.a, half(0.001));
-    col = mix(col, tintRGB, half(clamp(tintAmount, 0.0, 1.0)));
+    // 背板本身不透明，先还原成直通色再参与提亮。
+    half4 sampleColor = layer.sample(samplePos);
+    half3 col = sampleColor.rgb / max(sampleColor.a, half(0.001));
 
     // 极轻的整体提亮，避免中间像蒙了一层灰。
-    float strengthN = clamp(strength, 0.0, 1.0);
-    col *= half(1.0 + 0.025 * strengthN);
+    col *= half(1.025);
 
     // 光照：左上主光。只参与高光，不参与任何压暗。
     float3 lightDir = normalize(float3(-0.42, -0.78, 0.46));
@@ -127,12 +98,7 @@ static float dshLiquidGlassHash(float2 p) {
     float arcBand = exp(-pow((inward - 0.38) / 0.20, 2.0));
     float arc = arcBand * pow(facing, 2.5) * 0.18;
 
-    float gloss = 0.65 + 0.35 * strengthN;
-    col += half3((rim + arc) * gloss);
-
-    // 噪点：极轻的静态屏幕颗粒。
-    float grain = (dshLiquidGlassHash(position) - 0.5) * clamp(noiseAmount, 0.0, 1.0) * 0.06;
-    col += half3(grain);
+    col += half3(rim + arc);
 
     col = clamp(col, half3(0.0), half3(1.0));
     // 预乘输出：卡内 alpha 恒为 1，只有边界那 1 点抗锯齿会略小于 1。
