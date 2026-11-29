@@ -49,6 +49,8 @@ struct SettingsPage: View {
             }
         }
         .preferredColorScheme(.dark)
+        // 页面自带壁纸，导航栏别再画一条材质背景，否则顶部会多一道压暗的横带。
+        .toolbarBackground(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $showConnection) {
             ConnectionSettingsPage()
                 .environmentObject(model)
@@ -135,8 +137,6 @@ struct SettingsPage: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 10)
-        // 标题底下只垫一层很淡的竖向渐变，让字在亮壁纸上也不糊；不用玻璃块。
-        .background(SettingsHeaderScrim())
     }
 
     // MARK: 概览
@@ -565,10 +565,6 @@ struct GlassSettingsPage: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var glass = GlassStore.shared
 
-    private let thicknessValues: [Double] = [6, 18, 32]
-    private let tintNames: [String] = ["neutral", "blue", "warm", "cool"]
-    private let tintTitles: [String] = ["中性", "蓝", "暖", "冷"]
-
     var body: some View {
         ZStack {
             SettingsBackdrop()
@@ -584,15 +580,13 @@ struct GlassSettingsPage: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
                 .padding(.bottom, 10)
-                .background(SettingsHeaderScrim())
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 12) {
                         previewCard
                         styleCard
-                        // 档位和细节只属于液态玻璃；模糊风格没有这些参数，整段收起来。
+                        // 折射和模糊只属于液态玻璃；模糊风格没有这些参数，整段收起来。
                         if glass.settings.isLiquid {
-                            modeCard
                             tuningCard
                         }
                     }
@@ -602,6 +596,8 @@ struct GlassSettingsPage: View {
             }
         }
         .preferredColorScheme(.dark)
+        // 页面自带壁纸，导航栏别再画一条材质背景。
+        .toolbarBackground(.hidden, for: .navigationBar)
     }
 
     private var backButton: some View {
@@ -643,41 +639,9 @@ struct GlassSettingsPage: View {
         }
     }
 
-    private var modeCard: some View {
-        SettingsCard(title: "档位", icon: "square.stack.3d.up") {
-            VStack(alignment: .leading, spacing: 10) {
-                SettingsPillRow(
-                    options: GlassMode.allCases.map { $0.title },
-                    selectedIndex: modeIndex
-                ) { index in
-                    glass.update { settings in
-                        settings.mode = GlassMode.allCases[index]
-                    }
-                }
-
-
-            }
-        }
-    }
-
     private var tuningCard: some View {
         SettingsCard(title: "细节", icon: "dial.medium") {
             VStack(spacing: 0) {
-                SettingsSliderRow(
-                    title: "强度",
-                    valueText: "\(Int((glass.settings.strength * 100).rounded()))%",
-                    value: Binding(
-                        get: { glass.settings.strength },
-                        set: { value in
-                            glass.update { settings in
-                                settings.strength = value
-                            }
-                        }
-                    )
-                )
-
-                SettingsDivider()
-
                 SettingsSliderRow(
                     title: "折射",
                     valueText: "\(Int((glass.settings.refraction * 100).rounded()))%",
@@ -694,74 +658,16 @@ struct GlassSettingsPage: View {
                 SettingsDivider()
 
                 SettingsSliderRow(
-                    title: "色散",
-                    valueText: "\(Int((glass.settings.dispersion * 100).rounded()))%",
+                    title: "模糊程度",
+                    valueText: "\(Int((glass.settings.blurAmount * 100).rounded()))%",
                     value: Binding(
-                        get: { glass.settings.dispersion },
+                        get: { glass.settings.blurAmount },
                         set: { value in
                             glass.update { settings in
-                                settings.dispersion = value
+                                settings.blurAmount = value
                             }
                         }
                     )
-                )
-
-                SettingsDivider()
-
-                SettingsSliderRow(
-                    title: "噪点",
-                    valueText: "\(Int((glass.settings.noise * 100).rounded()))%",
-                    value: Binding(
-                        get: { glass.settings.noise },
-                        set: { value in
-                            glass.update { settings in
-                                settings.noise = value
-                            }
-                        }
-                    )
-                )
-
-                SettingsDivider()
-
-                SettingsPillRow(
-                    title: "材质厚度",
-                    options: ["薄", "中", "厚"],
-                    selectedIndex: thicknessIndex
-                ) { index in
-                    glass.update { settings in
-                        settings.blur = thicknessValues[index]
-                    }
-                }
-                .padding(.vertical, 12)
-
-                SettingsDivider()
-
-                SettingsPillRow(
-                    title: "色调",
-                    options: tintTitles,
-                    selectedIndex: tintIndex
-                ) { index in
-                    glass.update { settings in
-                        settings.tint = tintNames[index]
-                    }
-                }
-                .padding(.vertical, 12)
-
-                SettingsDivider()
-
-                SettingsSliderRow(
-                    title: "染色浓度",
-                    valueText: "\(Int((glass.settings.tintAmount * 100).rounded()))%",
-                    value: Binding(
-                        get: { glass.settings.tintAmount },
-                        set: { value in
-                            glass.update { settings in
-                                settings.tintAmount = value
-                            }
-                        }
-                    ),
-                    range: 0...0.3,
-                    step: 0.01
                 )
             }
         }
@@ -769,20 +675,6 @@ struct GlassSettingsPage: View {
 
     private var styleIndex: Int {
         glass.settings.isLiquid ? 1 : 0
-    }
-
-    private var modeIndex: Int {
-        GlassMode.allCases.firstIndex(of: glass.settings.mode) ?? 1
-    }
-
-    private var thicknessIndex: Int {
-        if glass.settings.blur < 10 { return 0 }
-        if glass.settings.blur < 22 { return 1 }
-        return 2
-    }
-
-    private var tintIndex: Int {
-        tintNames.firstIndex(of: glass.settings.tint) ?? 0
     }
 }
 
@@ -929,6 +821,8 @@ struct SystemPromptPage: View {
             }
         }
         .preferredColorScheme(.dark)
+        // 页面自带壁纸，导航栏别再画一条材质背景。
+        .toolbarBackground(.hidden, for: .navigationBar)
     }
 
     private var header: some View {
@@ -986,7 +880,6 @@ struct SystemPromptPage: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 10)
-        .background(SettingsHeaderScrim())
     }
 
     private var editorCard: some View {
@@ -1125,6 +1018,8 @@ struct ConnectionSettingsPage: View {
             }
         }
         .preferredColorScheme(.dark)
+        // 页面自带壁纸，导航栏别再画一条材质背景。
+        .toolbarBackground(.hidden, for: .navigationBar)
         .alert("API key 没存上", isPresented: keyErrorBinding) {
             Button("好", role: .cancel) {
                 keyError = nil
@@ -1156,7 +1051,6 @@ struct ConnectionSettingsPage: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 10)
-        .background(SettingsHeaderScrim())
     }
 
     private var connectionCard: some View {
@@ -1307,17 +1201,6 @@ struct RunLogView: View {
 }
 
 // MARK: - 设置页背景
-
-/// 标题区可读性：只垫一层很淡的竖向渐变，不是玻璃块，也不糊背景。
-private struct SettingsHeaderScrim: View {
-    var body: some View {
-        LinearGradient(
-            colors: [Theme.bg.opacity(0.55), Theme.bg.opacity(0.0)],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-}
 
 /// 设置页是 fullScreenCover，不能复用主界面的 WallpaperBackground ——
 /// 那会再起一份视频 / 网页渲染层。这里只画一张静态底：
