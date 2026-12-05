@@ -60,6 +60,17 @@ final class AppModel: ObservableObject {
     @Published var chatWebEnabled: Bool {
         didSet { UserDefaults.standard.set(chatWebEnabled, forKey: Keys.chatWeb) }
     }
+    /// 主题色 id，对应 Theme.accentOptions。改完立刻应用并落盘。
+    @Published var accentName: String {
+        didSet {
+            UserDefaults.standard.set(accentName, forKey: Keys.accentName)
+            Theme.applyAccent(id: accentName)
+        }
+    }
+    /// 导入字体在 Documents/Fonts 里的 PostScript 名；空串表示系统字体。
+    @Published var customFontName: String {
+        didSet { UserDefaults.standard.set(customFontName, forKey: Keys.customFontName) }
+    }
     /// 长按消息点「选择文本」时暂存的内容，ChatCard 用一个独立 sheet 展示。
     @Published var textSelection: String?
     /// 最近一批运行日志，设置页可以直接看（同时落盘 Documents/run.log）。
@@ -120,6 +131,8 @@ final class AppModel: ObservableObject {
         static let cardOpacity = "dsh.cardOpacity"
         static let totalTokens = "dsh.totalTokens"
         static let chatWeb = "dsh.chatWeb"
+        static let accentName = "dsh.accentName"
+        static let customFontName = "dsh.customFontName"
     }
 
     // MARK: - 生命周期
@@ -135,6 +148,11 @@ final class AppModel: ObservableObject {
         chatWebEnabled = defaults.object(forKey: Keys.chatWeb) as? Bool ?? false
         let opacity = defaults.object(forKey: Keys.cardOpacity) as? Double ?? 0.72
         cardOpacity = opacity < 0.15 ? 0.72 : min(opacity, 1.0)
+        let accentID = Theme.normalizedAccentID(defaults.string(forKey: Keys.accentName) ?? Theme.defaultAccentID)
+        accentName = accentID
+        Theme.applyAccent(id: accentID)
+        customFontName = defaults.string(forKey: Keys.customFontName) ?? ""
+        FontLoader.shared.registerSavedFonts()
         apiKey = Keychain.loadAPIKey()
         let first = ChatSession(title: SessionMode.work.title, mode: .work)
         sessions = [first]
@@ -163,6 +181,10 @@ final class AppModel: ObservableObject {
         if let opacity = defaults.object(forKey: "dsh.cardOpacity") as? Double, opacity >= 0.15 {
             cardOpacity = min(opacity, 1.0)
         }
+        if let accent = defaults.string(forKey: Keys.accentName) {
+            accentName = Theme.normalizedAccentID(accent)
+        }
+        customFontName = defaults.string(forKey: Keys.customFontName) ?? ""
         systemPromptOverride = defaults.string(forKey: AppModel.systemPromptKey) ?? ""
     }
 
@@ -304,6 +326,47 @@ final class AppModel: ObservableObject {
         if currentSessionID == id, let first = sessions.first {
             currentSessionID = first.id
         }
+        save()
+    }
+
+    /// 删掉当前会话里的一条消息。运行中不让动，免得模型还在往这条会话里追加。
+    func deleteItem(_ itemID: UUID) {
+        guard !isRunning else {
+            toast = "运行中先别删消息"
+            return
+        }
+        mutate(currentSessionID) { session in
+            session.items.removeAll { $0.id == itemID }
+        }
+    }
+
+    /// 把一条 AI 回复当新会话的第一句用户消息接下去。
+    /// 带工具调用的回复搬过去语义就断了，直接拒绝并给一句提示。
+    func continueInNewSession(from item: ChatItem) {
+        guard !isRunning else {
+            toast = "运行中先别开新会话"
+            return
+        }
+        guard item.role == .assistant else { return }
+        guard item.toolCalls.isEmpty else {
+            toast = "这条回复带工具调用，没法直接接"
+            return
+        }
+        let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            toast = "这条回复没有正文，接不下去"
+            return
+        }
+        let mode = currentSession?.mode ?? .work
+        let flat = text.replacingOccurrences(of: "\n", with: " ")
+        let session = ChatSession(
+            title: String(flat.prefix(18)),
+            mode: mode,
+            items: [ChatItem(role: .user, text: text)]
+        )
+        sessions.insert(session, at: 0)
+        currentSessionID = session.id
+        sortSessions()
         save()
     }
 
