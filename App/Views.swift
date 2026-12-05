@@ -791,7 +791,7 @@ struct ChatCard: View {
             ZStack(alignment: .topLeading) {
                 if draft.isEmpty {
                     Text(mode == .chat ? "说点什么…" : "要它做什么…")
-                        .font(.system(size: 15))
+                        .font(Theme.messageFont(model.customFontName, size: 15))
                         .foregroundColor(Theme.textTertiary)
                         .padding(.vertical, 1)
                         .padding(.leading, 5)
@@ -800,7 +800,7 @@ struct ChatCard: View {
                 TextField("", text: $draft, axis: .vertical)
                     .lineLimit(1...5)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 15))
+                    .font(Theme.messageFont(model.customFontName, size: 15))
                     .foregroundColor(Theme.textPrimary)
                     .padding(.vertical, 1)
             }
@@ -834,6 +834,7 @@ struct ChatCard: View {
                     }
                     .buttonStyle(.plain)
                 }
+                SkillsButton(onPick: { _ in })
                 if model.isRunning {
                     HStack(spacing: 5) {
                         Image(systemName: "bolt.fill").font(.system(size: 9, weight: .semibold))
@@ -904,7 +905,7 @@ struct MessageRow: View {
                 }
                 if !item.text.isEmpty {
                     Text(item.text)
-                        .font(.system(size: 15))
+                        .font(Theme.messageFont(model.customFontName, size: 15))
                         .foregroundColor(Theme.textPrimary)
                         .textSelection(.enabled)
                 }
@@ -933,6 +934,12 @@ struct MessageRow: View {
                     model.textSelection = item.text
                 } label: {
                     Label("选择文本", systemImage: "text.cursor")
+                }
+                Divider()
+                Button(role: .destructive) {
+                    model.deleteItem(item.id)
+                } label: {
+                    Label("删除消息", systemImage: "trash")
                 }
             }
         }
@@ -967,6 +974,13 @@ struct MessageRow: View {
             } label: {
                 Label("选择文本", systemImage: "text.cursor")
             }
+            if item.toolCalls.isEmpty && !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Button {
+                    model.continueInNewSession(from: item)
+                } label: {
+                    Label("在新对话里继续", systemImage: "arrow.turn.down.right")
+                }
+            }
             Button {
                 model.regenerateLastReply()
             } label: {
@@ -991,6 +1005,12 @@ struct MessageRow: View {
                 shareItems = [item.text]
             } label: {
                 Label("分享", systemImage: "square.and.arrow.up")
+            }
+            Divider()
+            Button(role: .destructive) {
+                model.deleteItem(item.id)
+            } label: {
+                Label("删除消息", systemImage: "trash")
             }
         }
         .sheet(isPresented: Binding(get: { shareItems != nil }, set: { if !$0 { shareItems = nil } })) {
@@ -1159,6 +1179,7 @@ struct WatchGroup: View {
 struct AssistantBubble: View {
     let text: String
     let streaming: Bool
+    @EnvironmentObject private var model: AppModel
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -1166,6 +1187,7 @@ struct AssistantBubble: View {
                 ProgressView().scaleEffect(0.6).padding(.top, 3)
             }
             MarkdownView(text)
+                .environment(\.dshMessageFontName, model.customFontName)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
