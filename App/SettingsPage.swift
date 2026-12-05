@@ -18,6 +18,7 @@ struct SettingsPage: View {
     @State private var showPlugins = false
     @State private var showWatch = false
     @State private var showImport = false
+    @State private var showCodeRunner = false
     @State private var showRunLog = false
     @State private var showCustomWallpaper = false
     @State private var customWallpaperPrompt = ""
@@ -87,6 +88,11 @@ struct SettingsPage: View {
         }
         .sheet(isPresented: $showImport) {
             ImportView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showCodeRunner) {
+            CodeRunnerView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
         }
@@ -485,6 +491,15 @@ struct SettingsPage: View {
                     showImport = true
                 } label: {
                     SettingsNavRow(title: "导入对话", detail: "DeepSeek 导出包 zip")
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showCodeRunner = true
+                } label: {
+                    SettingsNavRow(title: "运行代码", detail: "JS / HTML")
                 }
                 .buttonStyle(.plain)
             }
@@ -1228,6 +1243,8 @@ private struct SettingsBackdrop: View {
                         )
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
+                        // 和主界面 Wallpaper.swift 的 overscan 对齐（1.04），否则 dshGlass 采样会偏 4%。
+                        .scaleEffect(1.04)
                         .blur(radius: CGFloat(store.settings.blur))
                         .overlay(Color.black.opacity(store.settings.dim))
                 } else {
