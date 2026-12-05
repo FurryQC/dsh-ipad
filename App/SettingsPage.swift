@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // 设置页按聊天页的结构做：壁纸打底，上面浮一层玻璃卡片。
 // 不用 Form —— Form 在深色壁纸上是整片死黑，分组和行距也压不住。
@@ -19,10 +20,13 @@ struct SettingsPage: View {
     @State private var showWatch = false
     @State private var showImport = false
     @State private var showCodeRunner = false
+    @State private var showAgentTeam = false
     @State private var showRunLog = false
     @State private var showCustomWallpaper = false
     @State private var customWallpaperPrompt = ""
     @State private var mounts: [MountedFolder] = []
+    @State private var showFontImporter = false
+    @State private var fontNote: String?
 
     var body: some View {
         ZStack {
@@ -37,7 +41,11 @@ struct SettingsPage: View {
                         modelCard
                         runCard
                         appearanceCard
-                        glassCard
+                        VStack(spacing: 12) {
+                            themeCard
+                            fontCard
+                            glassCard
+                        }
                         fileCard
                         agentCard
                         diagnosticCard
@@ -96,6 +104,10 @@ struct SettingsPage: View {
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
         }
+        .sheet(isPresented: $showAgentTeam) {
+            AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
+                .preferredColorScheme(.dark)
+        }
         .sheet(isPresented: $showRunLog) {
             RunLogView(model: model)
                 .preferredColorScheme(.dark)
@@ -117,6 +129,13 @@ struct SettingsPage: View {
         }
         .onChange(of: model.mountsVersion) { _ in
             mounts = MountStore.shared.mounts
+        }
+        .fileImporter(
+            isPresented: $showFontImporter,
+            allowedContentTypes: FontLoader.supportedTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            handleFontImport(result)
         }
     }
 
@@ -344,6 +363,123 @@ struct SettingsPage: View {
         }
     }
 
+    // MARK: 主题色
+
+    private var themeCard: some View {
+        SettingsCard(title: "主题色", icon: "paintpalette") {
+            LazyVGrid(
+                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5),
+                spacing: 14
+            ) {
+                ForEach(Theme.accentOptions) { option in
+                    Button {
+                        model.accentName = option.id
+                    } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                if model.accentName == option.id {
+                                    Circle()
+                                        .stroke(option.color, lineWidth: 2)
+                                        .frame(width: 38, height: 38)
+                                }
+                                Circle()
+                                    .fill(option.color)
+                                    .frame(width: 28, height: 28)
+                                    .overlay(
+                                        Circle()
+                                            .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                                    )
+                            }
+                            .frame(width: 40, height: 40)
+
+                            Text(option.name)
+                                .font(.system(size: 11))
+                                .foregroundColor(
+                                    model.accentName == option.id ? Theme.textPrimary : Theme.textTertiary
+                                )
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.name)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
+        }
+    }
+
+    // MARK: 字体
+
+    private var fontCard: some View {
+        SettingsCard(title: "字体", icon: "textformat") {
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsRow(title: "消息正文", note: "只作用于聊天气泡和输入框") {
+                    Text(
+                        model.customFontName.isEmpty
+                            ? "系统字体"
+                            : FontLoader.displayName(for: model.customFontName)
+                    )
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                }
+
+                SettingsDivider()
+
+                Button {
+                    fontNote = nil
+                    showFontImporter = true
+                } label: {
+                    SettingsNavRow(title: "导入字体文件", trailingDetail: "支持 .ttf 和 .otf")
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    model.customFontName = ""
+                    fontNote = "已恢复系统字体"
+                } label: {
+                    SettingsNavRow(
+                        title: "恢复系统字体",
+                        trailingDetail: model.customFontName.isEmpty ? "当前已是系统字体" : nil
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.customFontName.isEmpty)
+
+                if let note = fontNote {
+                    Text(note)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                        .padding(.top, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func handleFontImport(_ result: Result<[URL], Error>) {
+        switch result {
+        case .success(let urls):
+            guard let url = urls.first else { return }
+            do {
+                let name = try FontLoader.shared.importFont(from: url)
+                model.customFontName = name
+                fontNote = "已导入：\(FontLoader.displayName(for: name))"
+            } catch {
+                fontNote = "导入失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            }
+        case .failure(let error):
+            // 用户点「取消」时也会走 failure，别把它当成错误提示出来。
+            if (error as NSError).code == NSUserCancelledError {
+                return
+            }
+            fontNote = "导入失败：\(error.localizedDescription)"
+        }
+    }
+
     // MARK: 玻璃
 
     private var glassCard: some View {
@@ -500,6 +636,15 @@ struct SettingsPage: View {
                     showCodeRunner = true
                 } label: {
                     SettingsNavRow(title: "运行代码", detail: "JS / HTML")
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showAgentTeam = true
+                } label: {
+                    SettingsNavRow(title: "智能体团队", detail: "并行子任务汇总")
                 }
                 .buttonStyle(.plain)
             }
