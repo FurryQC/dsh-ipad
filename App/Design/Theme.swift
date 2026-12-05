@@ -1,6 +1,7 @@
 import SwiftUI
+import UIKit
 
-/// App 的视觉底层：近黑底、比底色亮一档的面、1px 低对比描边、一个低饱和蓝紫强调色。
+/// App 的视觉底层：近黑底、比底色亮一档的面、1px 低对比描边、一个可切换的低饱和强调色。
 /// 全用手写色值不用系统语义色：深色下要压住系统蓝的饱和度，也让壁纸和内容共用同一套层次。
 enum Theme {
 
@@ -27,11 +28,46 @@ enum Theme {
     /// 三级文字：占位符、禁用态、辅助说明。
     static let textTertiary = Color.white.opacity(0.35)
 
-    /// 唯一的强调色，低饱和蓝紫。全 App 只有它和三个语义色允许带彩度。
-    static let accent = Color(red: 108.0 / 255.0, green: 140.0 / 255.0, blue: 255.0 / 255.0)
+    /// 可选的主题色。id 存 UserDefaults，颜色本身只在这里定义。
+    struct AccentOption: Identifiable {
+        let id: String
+        let name: String
+        let color: Color
+    }
+
+    static let defaultAccentID = "blue"
+
+    static let accentOptions: [AccentOption] = [
+        AccentOption(id: "blue", name: "蓝", color: Color(red: 108.0 / 255.0, green: 140.0 / 255.0, blue: 255.0 / 255.0)),
+        AccentOption(id: "indigo", name: "靛", color: Color(red: 122.0 / 255.0, green: 124.0 / 255.0, blue: 240.0 / 255.0)),
+        AccentOption(id: "purple", name: "紫", color: Color(red: 177.0 / 255.0, green: 140.0 / 255.0, blue: 255.0 / 255.0)),
+        AccentOption(id: "pink", name: "粉", color: Color(red: 255.0 / 255.0, green: 127.0 / 255.0, blue: 176.0 / 255.0)),
+        AccentOption(id: "red", name: "红", color: Color(red: 255.0 / 255.0, green: 107.0 / 255.0, blue: 107.0 / 255.0)),
+        AccentOption(id: "orange", name: "橙", color: Color(red: 255.0 / 255.0, green: 160.0 / 255.0, blue: 77.0 / 255.0)),
+        AccentOption(id: "yellow", name: "黄", color: Color(red: 242.0 / 255.0, green: 201.0 / 255.0, blue: 76.0 / 255.0)),
+        AccentOption(id: "green", name: "绿", color: Color(red: 91.0 / 255.0, green: 214.0 / 255.0, blue: 138.0 / 255.0)),
+        AccentOption(id: "teal", name: "青", color: Color(red: 69.0 / 255.0, green: 201.0 / 255.0, blue: 193.0 / 255.0)),
+        AccentOption(id: "gray", name: "灰", color: Color(red: 166.0 / 255.0, green: 174.0 / 255.0, blue: 191.0 / 255.0))
+    ]
+
+    /// 当前强调色。启动时和用户在设置里改色时由 applyAccent 写入。
+    private static var activeAccent = Color(red: 108.0 / 255.0, green: 140.0 / 255.0, blue: 255.0 / 255.0)
+
+    /// 唯一的强调色，低饱和。全 App 只有它和三个语义色允许带彩度。
+    static var accent: Color { activeAccent }
 
     /// 强调色的淡底：选中行、标签、轻提示。铺面不压字，所以透明度一定要低。
-    static let accentSoft = accent.opacity(0.18)
+    static var accentSoft: Color { activeAccent.opacity(0.18) }
+
+    /// 按设置里存的 id 切强调色；未知 id 回退默认蓝。
+    static func applyAccent(id: String) {
+        activeAccent = accentOptions.first(where: { $0.id == id })?.color ?? accentOptions[0].color
+    }
+
+    /// 把存下来的 id 收进合法集合，避免旧版本或手改配置留下空色。
+    static func normalizedAccentID(_ id: String) -> String {
+        return accentOptions.contains(where: { $0.id == id }) ? id : defaultAccentID
+    }
 
     /// 错误。深底上要够亮才读得出是"坏了"，但又不能亮成霓虹。
     static let danger = Color(red: 1.0, green: 107.0 / 255.0, blue: 107.0 / 255.0)
@@ -55,6 +91,14 @@ enum Theme {
     /// 正文。字号交给调用点，这里只锁字重和字形。
     static func body(_ size: CGFloat) -> Font {
         return .system(size: size, weight: .regular)
+    }
+
+    /// 消息正文/输入框用的字体。空名或还没注册成功时回退系统字体，不让整页等一个字体。
+    static func messageFont(_ name: String, size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        if !name.isEmpty, UIFont(name: name, size: size) != nil {
+            return .custom(name, size: size).weight(weight)
+        }
+        return .system(size: size, weight: weight)
     }
 
     // MARK: - 圆角与间距
