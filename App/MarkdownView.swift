@@ -721,21 +721,22 @@ fileprivate struct MDFlowChild: View {
     let size: CGFloat
     let color: Color
     let boldAll: Bool
+    @Environment(\.dshMessageFontName) private var messageFontName: String
 
     /// 按片段类型套对应外观，公式直接转交给 MathView。
     var body: some View {
         switch item {
         case .text(let value):
             Text(value)
-                .font(.system(size: size, weight: boldAll ? .bold : .regular))
+                .font(Theme.messageFont(messageFontName, size: size, weight: boldAll ? .bold : .regular))
                 .foregroundColor(color)
         case .bold(let value):
             Text(value)
-                .font(.system(size: size, weight: .semibold))
+                .font(Theme.messageFont(messageFontName, size: size, weight: .semibold))
                 .foregroundColor(color)
         case .italic(let value):
             Text(value)
-                .font(.system(size: size, weight: boldAll ? .semibold : .regular))
+                .font(Theme.messageFont(messageFontName, size: size, weight: boldAll ? .semibold : .regular))
                 .italic()
                 .foregroundColor(color)
         case .code(let value):
@@ -750,7 +751,7 @@ fileprivate struct MDFlowChild: View {
                 )
         case .link(let value):
             Text(value)
-                .font(.system(size: size, weight: .medium))
+                .font(Theme.messageFont(messageFontName, size: size, weight: .medium))
                 .foregroundColor(Theme.accent)
                 .underline()
         case .math(let tex):
