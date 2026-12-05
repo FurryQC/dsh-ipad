@@ -3,9 +3,20 @@
 // 自写实现，只参考公开的「玻璃折射」思路，没有复制任何第三方仓库的代码。
 // 入口由 SwiftUI 的 layerEffect（iOS 17+）调用：dshLiquidGlass。
 //
-// 坐标系：position 相对于**外扩后的背板画布**（卡片尺寸 + 2*bleed，bleed 由 Swift 侧固定为 56）。
-// 卡片在画布中居中，所以卡片中心就是画布中心。画布外扩的那圈只给边缘折射提供采样源，
-// 着色器在卡片矩形之外返回全透明。
+// 坐标系（和 Swift 侧 LiquidGlass.swift 的约定是同一套，改一边必须改另一边）：
+// - 单位一律是**点**，不是像素。position、位移量、maxSampleOffset 都是点；
+//   乘 displayScale 会在 2x 屏上把位移放大一倍。
+// - position 是**背板画布**的局部坐标（点）。画布 = 卡片四周各外扩 bleed，
+//   左上角在窗口里是 cardOriginInWindow - bleed。
+// - 对画布内任意点 p：window(p) = p + cardOriginInWindow - bleed。
+//   背板里的壁纸按「壁纸左上角 = 窗口原点」摆放，所以壁纸在画布里的偏移是
+//   canvasOrigin - (cardOriginInWindow - bleed)。
+// - 采样点 s 的窗口坐标 = s + cardOriginInWindow - bleed —— 和玻璃背后那个点
+//   完全同一个窗口坐标。所以 refractionAmount = 0 时，玻璃像素与直接透看逐点相等。
+//   这是自检标准，不是装饰性说明。
+//
+// 卡片左上角在画布里的位置由 cardOriginInCanvas 显式传入（Swift 侧传 bleed, bleed），
+// 不再从 canvasSize/cardSize 反推「居中」——外扩量将来不对称也不会错。
 //
 // 从下到上：
 // 1. 圆角矩形 SDF —— 只有卡片内输出像素，边界 1 点软过渡抗锯齿；
@@ -27,18 +38,20 @@ static float dshLiquidGlassSDF(float2 p, float2 hs, float r) {
 }
 
 // 参数顺序和 Swift 侧 ShaderLibrary.default.dshLiquidGlass 的调用一一对应：
-// canvasSize, cardSize, sourceRect, radius, refraction。
+// canvasSize, cardSize, cardOriginInCanvas, sourceRect, radius, refraction。
+// 前两个参数 position / layer 由 SwiftUI 注入，Swift 侧不用传。
 [[ stitchable ]] half4 dshLiquidGlass(float2 position,
                                       SwiftUI::Layer layer,
                                       float2 canvasSize,
                                       float2 cardSize,
+                                      float2 cardOriginInCanvas,
                                       float4 sourceRect,
                                       float radius,
                                       float refractionAmount) {
     float2 canvas = max(canvasSize, float2(1.0));
     float2 halfCard = max(cardSize * 0.5, float2(1.0));
-    // 卡片在外扩画布里居中（左右上下各多 bleed）。
-    float2 cardCenter = canvas * 0.5;
+    // 卡片左上角在画布里的位置 + 半张卡片 = 卡片中心（画布局部坐标，点）。
+    float2 cardCenter = cardOriginInCanvas + halfCard;
     float2 p = position - cardCenter;
     float corner = clamp(radius, 0.0, min(halfCard.x, halfCard.y));
     float d = dshLiquidGlassSDF(p, halfCard, corner);
@@ -68,13 +81,14 @@ static float dshLiquidGlassSDF(float2 p, float2 hs, float r) {
     float2 hi = max(canvas - float2(1.0), lo);
 
     // 但背板比屏幕大一圈，贴屏边那部分背板只有 Theme.bg 底色。采样点再夹进
-    // 壁纸画布（sourceRect，背板局部坐标）：屏幕边上的折射变成屏幕边缘颜色的拉伸，
+    // 壁纸画布（sourceRect，背板局部坐标，点）：屏幕边上的折射变成屏幕边缘颜色的拉伸，
     // 不会把一圈近黑底色吸进玻璃边缘。
     float2 sourceLo = clamp(sourceRect.xy + float2(1.0), lo, hi);
     float2 sourceHi = clamp(sourceRect.xy + max(sourceRect.zw, float2(0.0)) - float2(1.0), lo, hi);
     float2 clampLo = min(sourceLo, sourceHi);
     float2 clampHi = max(sourceLo, sourceHi);
 
+    // 位移量按点算：42 点是带宽上限，refraction 0...1 只是它的比例。
     float refraction = clamp(refractionAmount, 0.0, 1.0);
     float2 samplePos = position + n * (refraction * 42.0 * pow(t, 1.6));
     samplePos = clamp(samplePos, clampLo, clampHi);
@@ -98,9 +112,9 @@ static float dshLiquidGlassSDF(float2 p, float2 hs, float r) {
     float arcBand = exp(-pow((inward - 0.38) / 0.20, 2.0));
     float arc = arcBand * pow(facing, 2.5) * 0.18;
 
-    col += half3(rim + arc);
+    col += half3(half(rim + arc));
 
-    col = clamp(col, half3(0.0), half3(1.0));
+    col = clamp(col, half3(half(0.0)), half3(half(1.0)));
     // 预乘输出：卡内 alpha 恒为 1，只有边界那 1 点抗锯齿会略小于 1。
     return half4(col * half(cover), half(cover));
 }
