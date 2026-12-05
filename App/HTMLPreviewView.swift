@@ -113,12 +113,10 @@ struct HTMLPreviewView: View {
         return name.isEmpty ? "HTML 预览" : name
     }
 
-    /// 页面主体：黑底 + 网页，按状态在上面盖转圈或错误面板。
+    /// 页面主体：壁纸底 + 网页，按状态在上面盖转圈或错误面板。
     var body: some View {
         NavigationView {
-            ZStack {
-                // 先垫黑，WebView 透明底时不会闪系统白。
-                Color.black.ignoresSafeArea()
+            AppBackdrop {
                 content
             }
             .navigationTitle(title)
@@ -235,8 +233,7 @@ struct HTMLPreviewSheet: View {
             HTMLPreviewView(fileURL: url)
         } else {
             NavigationView {
-                ZStack {
-                    Color.black.ignoresSafeArea()
+                AppBackdrop {
                     VStack(spacing: 16) {
                         Image(systemName: "doc.text.magnifyingglass")
                             .font(.system(size: 30))
