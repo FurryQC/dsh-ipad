@@ -22,8 +22,7 @@ struct WatchView: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
+            AppBackdrop {
                 ScrollView {
                     VStack(spacing: 16) {
                         statusCard
