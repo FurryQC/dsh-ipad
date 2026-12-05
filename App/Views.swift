@@ -1340,7 +1340,7 @@ struct AttachmentPanel: View {
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Theme.bg.ignoresSafeArea())
+        .background(AppBackdrop { EmptyView() })
         .onChange(of: pickerItems) { items in
             guard !items.isEmpty else { return }
             Task {
@@ -1401,7 +1401,7 @@ struct AttachmentPanel: View {
                                     .lineLimit(1)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .background(Capsule().fill(Color.white.opacity(0.10)))
+                                    .dshGlass(radius: 12)
                                     .foregroundColor(Theme.textPrimary)
                             }
                             .buttonStyle(.plain)
@@ -1435,7 +1435,7 @@ struct AttachmentPanel: View {
         .foregroundColor(Theme.textPrimary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.09)))
+        .dshGlass(radius: 14)
     }
 
     private func ingestPhotos(_ items: [PhotosPickerItem]) async {
