@@ -34,7 +34,7 @@ enum BuiltinTools {
             ),
             spec(
                 "web_search",
-                "Search the web for current information. Returns an optional summary answer and a list of source URLs.",
+                "Search the web for current information. Returns the readable text of a Bing results page.",
                 ["queries": ("array", "1–4 search queries; their results are merged. Pass a JSON array of strings.")],
                 required: ["queries"]
             ),
@@ -354,6 +354,7 @@ enum BuiltinTools {
 
     // MARK: - 联网搜索
 
+    // 用内置浏览器搜索，避免 URLSession 直连被墙/超时。
     private static func webSearch(_ args: [String: Any]) async throws -> String {
         var queries: [String] = []
         if let list = args["queries"] as? [Any] {
@@ -369,28 +370,38 @@ enum BuiltinTools {
         if queries.isEmpty { throw ToolFailure.message("queries 不能为空") }
         if queries.count > 4 { queries = Array(queries.prefix(4)) }
 
-        var collected: [(String, String)] = []
+        var blocks: [String] = []
         for query in queries {
-            var components = URLComponents(string: "https://html.duckduckgo.com/html/")
+            var components = URLComponents(string: "https://www.bing.com/search")
             components?.queryItems = [URLQueryItem(name: "q", value: query)]
             guard let url = components?.url else { continue }
-            let data = try await fetchData(url: url)
-            let html = decodeText(data)
-            for item in searchResults(in: html, limit: 5) {
-                if collected.contains(where: { $0.1 == item.1 }) { continue }
-                collected.append(item)
-                if collected.count >= 20 { break }
+            // BrowserBridge 是 @MainActor：open 在主线上去调，read 本身是 async。
+            let opened = await MainActor.run { BrowserBridge.shared.open(url.absoluteString) }
+            if opened.hasPrefix("错误") {
+                blocks.append("=== 搜索结果：\(query) ===\n\(opened)")
+                continue
             }
-            if collected.count >= 20 { break }
+            var page = ""
+            for attempt in 0..<12 {
+                // 最多等 12 × 0.8s ≈ 9.6s；读不到就再等一轮。
+                try? await Task.sleep(nanoseconds: 800_000_000)
+                let bridge = await MainActor.run { BrowserBridge.shared }
+                page = await bridge.read()
+                let loading = await bridge.isLoading
+                if !loading && !page.hasPrefix("错误：") && page.count >= 120 { break }
+                if attempt == 11 { break }
+            }
+            let text = page.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasPrefix("错误：") || text.count < 40 {
+                blocks.append("=== 搜索结果：\(query) ===\n错误：没从内置浏览器里读到结果（可能还在加载，或页面要求人机验证）。可以换个关键词，或者用 web_fetch 打开已知网址。")
+            } else {
+                blocks.append("=== 搜索结果：\(query) ===\n" + String(text.prefix(4000)))
+            }
         }
-        if collected.isEmpty {
-            return "错误：没有解析到搜索结果（页面可能改版或被限流），可以换个关键词，或者用 web_fetch 打开已知网址。"
+        if blocks.isEmpty {
+            return "错误：没有拿到搜索结果，可以换个关键词，或者用 web_fetch 打开已知网址。"
         }
-        var lines: [String] = []
-        for (index, item) in collected.enumerated() {
-            lines.append("\(index + 1). \(item.0) — \(item.1)")
-        }
-        return lines.joined(separator: "\n")
+        return String(blocks.joined(separator: "\n\n").prefix(8000))
     }
 
     private static func searchResults(in html: String, limit: Int) -> [(String, String)] {
