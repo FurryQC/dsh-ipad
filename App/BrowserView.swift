@@ -440,14 +440,16 @@ private struct BrowserChrome: View {
     /// 地址栏焦点：有焦点时不回灌 currentURL，免得把用户正在改的字顶掉。
     @FocusState private var addressFocused: Bool
 
-    /// 整体：工具栏 + 细进度条 + 网页，底色跟主题走。
+    /// 整体：工具栏 + 细进度条 + 网页，壁纸铺底。
     var body: some View {
-        VStack(spacing: 0) {
-            toolbar
-            progressBar
-            page
+        AppBackdrop {
+            VStack(spacing: 0) {
+                toolbar
+                progressBar
+                page
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Theme.bg.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .onAppear(perform: syncAddress)
         .onChange(of: bridge.currentURL) { newValue in
