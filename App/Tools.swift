@@ -157,9 +157,16 @@ enum Tools {
             ),
             spec(
                 "web_fetch",
-                "Fetch the content of a specific HTTP(S) URL and return it decoded to text.",
+                "Fetch the readable text of a specific HTTP(S) URL. Prefers the built-in browser, falling back to a direct request.",
                 ["url": ("string", "The HTTP(S) URL to fetch.")],
                 required: ["url"]
+            ),
+            spec(
+                "ask_user",
+                "Ask the user a question and wait for the answer. Use it when a choice or a missing detail blocks progress; do not guess.",
+                ["question": ("string", "The question to ask, one short sentence."),
+                 "options": ("string", "Optional quick choices separated by |. Leave empty for a free-text answer.")],
+                required: ["question"]
             ),
             spec(
                 "todo_write",
@@ -689,14 +696,30 @@ enum Tools {
         return "^" + out + "$"
     }
 
+    /// 把 `{a,b}` 展开成多个 glob，让 `*.{js,jsx}` 这类写法可用。
+    private static func globAlternatives(_ pattern: String) -> [String] {
+        guard let open = pattern.firstIndex(of: "{") else { return [pattern] }
+        let afterOpen = pattern.index(after: open)
+        guard let close = pattern[afterOpen...].firstIndex(of: "}") else { return [pattern] }
+        let prefix = String(pattern[..<open])
+        let body = String(pattern[afterOpen..<close])
+        let suffix = String(pattern[pattern.index(after: close)...])
+        return body.components(separatedBy: ",").flatMap { choice in
+            globAlternatives(prefix + choice + suffix)
+        }
+    }
+
     /// 路径是否命中 glob：不含 `/` 的模式按文件名匹配，含 `/` 的按相对路径匹配。
     private static func pathMatchesGlob(_ candidate: String, _ relative: String, _ pattern: String) -> Bool {
         let lowered = pattern.hasPrefix("./") ? String(pattern.dropFirst(2)) : pattern
-        let regexPattern = globToRegex(lowered)
-        guard let regex = try? NSRegularExpression(pattern: regexPattern) else { return false }
-        let target = lowered.contains("/") ? relative : candidate
-        let range = NSRange(target.startIndex..<target.endIndex, in: target)
-        return regex.firstMatch(in: target, options: [], range: range) != nil
+        for alternative in globAlternatives(lowered) {
+            let regexPattern = globToRegex(alternative)
+            guard let regex = try? NSRegularExpression(pattern: regexPattern) else { continue }
+            let target = alternative.contains("/") ? relative : candidate
+            let range = NSRange(target.startIndex..<target.endIndex, in: target)
+            if regex.firstMatch(in: target, options: [], range: range) != nil { return true }
+        }
+        return false
     }
 
     private static func relativeTo(_ url: URL, root: URL) -> String {
@@ -964,6 +987,24 @@ enum Tools {
               scheme == "http" || scheme == "https"
         else {
             throw ToolFailure.message("只支持完整的 http/https 网址，收到：\(raw)")
+        }
+
+        // 先走内置浏览器：直接 URLSession 容易被墙、超时，或者被站点拦掉。
+        let bridge = await MainActor.run { BrowserBridge.shared }
+        let opened = await MainActor.run { bridge.open(raw) }
+        if !opened.hasPrefix("错误") {
+            var page = ""
+            for attempt in 0..<12 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                page = await bridge.read()
+                let loading = await bridge.isLoading
+                if !loading && !page.hasPrefix("错误：") && page.count >= 120 { break }
+                if attempt == 11 { break }
+            }
+            let body = page.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.hasPrefix("错误："), body.count >= 40 {
+                return "（来自内置浏览器）\n" + clip(body)
+            }
         }
 
         var request = URLRequest(url: url)
