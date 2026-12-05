@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import JavaScriptCore
 
@@ -91,9 +92,7 @@ struct CodeRunnerView: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-
+            AppBackdrop {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         toolbarRow
