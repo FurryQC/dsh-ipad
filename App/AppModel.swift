@@ -10,6 +10,13 @@ struct ModelOption: Identifiable, Hashable {
     var name: String
 }
 
+/// 运行中模型反问用户的问题；非空时 ChatCard 弹 sheet。
+struct PendingQuestion: Identifiable {
+    let id = UUID()
+    let question: String
+    let options: [String]
+}
+
 /// 会话与运行的唯一状态源。
 ///
 /// 传输走 Messages API（见 `MessagesAPI`），工具在本机执行，所有会话历史落在
@@ -79,6 +86,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var totalTokens: Int = 0
 
     @Published var draftInjection: String?
+    /// 模型运行中反问的问题；用户在 sheet 里答完由 `answerQuestion` 清空。
+    @Published var pendingQuestion: PendingQuestion?
 
     /// 一次性小提示（复制成功之类）。
     @Published var toast: String?
@@ -87,6 +96,10 @@ final class AppModel: ObservableObject {
 
     private var pendingPrompt: String?
     private var runTask: Task<Void, Never>?
+    /// 等用户回答 `ask_user` 的 continuation；回答或停止运行时恢复。
+    private var questionContinuation: CheckedContinuation<String, Never>?
+    /// 运行中用户插的话，下一轮请求组装时拼进去，用完即清。
+    private var interruptNote: String?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var backgroundedDuringRun = false
     /// 只放内存：重启 App 后重新提醒一次。
@@ -423,6 +436,17 @@ final class AppModel: ObservableObject {
         let modeName = currentSession?.mode == .work ? "work" : "chat"
         runLog("send: text=\(text.prefix(30)) mode=\(modeName)")
         let attachments = pendingAttachments
+        // 运行中不取消任务、也不新开 runLoop：只把这句话塞进当前这一轮的下一轮请求。
+        if isRunning, runTask != nil {
+            guard !text.isEmpty else { return }
+            mutate(currentSessionID) { session in
+                session.items.append(ChatItem(role: .user, text: text))
+            }
+            interruptNote = text
+            save()
+            runLog("interrupt queued: \(text.prefix(30))")
+            return
+        }
         guard !text.isEmpty || !attachments.isEmpty, !isRunning else {
             runLog("early return at send: textEmpty=\(text.isEmpty) attachments=\(attachments.count) isRunning=\(isRunning)")
             return
@@ -457,6 +481,12 @@ final class AppModel: ObservableObject {
     }
 
     func stop() {
+        // 运行被停掉时，挂起的反问也要收尾，否则 continuation 永远不 resume。
+        if let continuation = questionContinuation {
+            questionContinuation = nil
+            pendingQuestion = nil
+            continuation.resume(returning: "（用户停止了这次运行）")
+        }
         runTask?.cancel()
         runTask = nil
         isRunning = false
@@ -464,6 +494,30 @@ final class AppModel: ObservableObject {
         streamPreview = ""
         reasoningPreview = ""
         endBackgroundGrace()
+    }
+
+    /// 运行中向用户提问：挂起当前工具调用，直到用户在面板上作答。
+    func askUser(question: String, options: [String]) async -> String {
+        let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        // 工具是串行执行的，正常不会撞；真撞上先把旧 continuation 收掉，避免泄漏。
+        if let old = questionContinuation {
+            questionContinuation = nil
+            pendingQuestion = nil
+            old.resume(returning: "（上一条问题被新问题取代）")
+        }
+        return await withCheckedContinuation { continuation in
+            questionContinuation = continuation
+            pendingQuestion = PendingQuestion(question: text, options: options)
+        }
+    }
+
+    /// 用户在反问面板上点选项或提交自己答的内容。
+    func answerQuestion(_ text: String) {
+        let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingQuestion = nil
+        guard let continuation = questionContinuation else { return }
+        questionContinuation = nil
+        continuation.resume(returning: answer.isEmpty ? "（用户没有作答）" : answer)
     }
 
     func retry() {
@@ -526,6 +580,8 @@ final class AppModel: ObservableObject {
     }
 
     private func startRun(prompt: String, appendUserMessage: Bool) {
+        // 上一轮没送出去的插话不能漏到新一轮里。
+        interruptNote = nil
         let sessionID = currentSessionID
         if appendUserMessage {
             let attachments = queuedAttachments
@@ -945,6 +1001,24 @@ final class AppModel: ObservableObject {
                 return "错误：" + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
             }
         }
+        if name == "ask_user" {
+            var dict: [String: Any] = [:]
+            if let data = arguments.data(using: .utf8),
+               let object = try? JSONSerialization.jsonObject(with: data),
+               let parsed = object as? [String: Any] {
+                dict = parsed
+            }
+            let question = (dict["question"] as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !question.isEmpty else { return "错误：question 不能为空" }
+            let rawOptions = dict["options"] as? String ?? ""
+            let options = rawOptions
+                .split(separator: "|")
+                .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let answer = await askUser(question: question, options: options)
+            return "用户回答：\(answer)"
+        }
         if name == "browser_open" {
             let target = browserURLArgument(arguments)
             guard !target.isEmpty else { return "错误：缺少 url 参数" }
@@ -970,13 +1044,14 @@ final class AppModel: ObservableObject {
     }
 
     private func wireTools(sessionID: UUID) -> [[String: Any]] {
-        // 对话模式默认一个工具都不给；只有用户打开「联网」时才放联网相关的几个进去。
+        // 对话模式默认只留反问工具；用户打开「联网」后再加联网相关的几个。
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode == .chat
         if isChat {
-            guard chatWebEnabled else { return [] }
-            var webSpecs = BuiltinTools.specs.filter { $0.function.name == "web_search" }
-            webSpecs += Tools.specs.filter { $0.function.name == "web_fetch" }
-            return webSpecs.map { toolPayload($0) } + browserToolPayloads()
+            var specs = Tools.specs.filter { $0.function.name == "ask_user" }
+            guard chatWebEnabled else { return specs.map { toolPayload($0) } }
+            specs += BuiltinTools.specs.filter { $0.function.name == "web_search" }
+            specs += Tools.specs.filter { $0.function.name == "web_fetch" }
+            return specs.map { toolPayload($0) } + browserToolPayloads()
         }
         let specs = Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs
         return specs.map { toolPayload($0) } + browserToolPayloads()
@@ -1111,6 +1186,20 @@ final class AppModel: ObservableObject {
             }
         }
         flushResults()
+        // 运行中插话：只发一次，拼进最后一条 user 消息，避免出现连续同角色消息。
+        if let note = interruptNote {
+            interruptNote = nil
+            let block: [String: Any] = ["type": "text", "text": "用户在你运行中插话说：\(note)"]
+            if var last = messages.last, (last["role"] as? String) == "user",
+               let existing = last["content"] as? [[String: Any]] {
+                var blocks = existing
+                blocks.append(block)
+                last["content"] = blocks
+                messages[messages.count - 1] = last
+            } else {
+                messages.append(["role": "user", "content": [block]])
+            }
+        }
         return messages
     }
 
@@ -1149,15 +1238,20 @@ final class AppModel: ObservableObject {
 
     func basePrompt(sessionID: UUID) -> String {
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode == .chat
-        return DSHPrompt.desktop + "\n\n"
+        // 桌面端原文里模型名是插件插值；这里用用户当前选的模型名替换同一个占位符。
+        let persona = DSHPrompt.desktop.replacingOccurrences(of: "{{model}}", with: model)
+        return persona + "\n\n"
             + DSHPrompt.ipadAppendix(toolNames: activeToolNames(isChat: isChat), mode: isChat ? "chat" : "work")
     }
 
     /// 当前模式真正发给模型的工具名，用于系统提示词里的「可用工具」。
     private func activeToolNames(isChat: Bool) -> [String] {
         if isChat {
-            guard chatWebEnabled else { return [] }
-            return ["web_search", "web_fetch", "browser_open", "browser_read"]
+            var names = ["ask_user"]
+            if chatWebEnabled {
+                names += ["web_search", "web_fetch", "browser_open", "browser_read"]
+            }
+            return names
         }
         let specs = Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs
         return specs.map { $0.function.name } + ["browser_open", "browser_read"]
