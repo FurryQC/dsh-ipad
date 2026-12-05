@@ -272,6 +272,68 @@ struct SidebarCard: View {
     }
 }
 
+/// 运行中模型反问用户：问题 + 快捷选项 + 自己答。
+private struct AskUserSheet: View {
+    let question: PendingQuestion
+    let onSubmit: (String) -> Void
+
+    @State private var draft = ""
+
+    var body: some View {
+        NavigationView {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(question.question)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(question.options, id: \.self) { option in
+                        Button {
+                            onSubmit(option)
+                        } label: {
+                            Text(option)
+                                .font(.system(size: 15))
+                                .foregroundColor(.primary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .background(Color(.secondarySystemBackground))
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    VStack(spacing: 10) {
+                        TextField("自己答", text: $draft)
+                            .textFieldStyle(.plain)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 11)
+                            .background(Color(.secondarySystemBackground))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        Button("提交") {
+                            onSubmit(draft)
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Color.accentColor.opacity(0.16))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(20)
+            }
+            .navigationTitle("回答一下")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("取消") { onSubmit("（用户关掉了问题）") }
+                }
+            }
+        }
+        .navigationViewStyle(.stack)
+    }
+}
+
 // MARK: - 对话卡片
 
 struct ChatCard: View {
@@ -325,6 +387,12 @@ struct ChatCard: View {
                         Button("完成") { model.textSelection = nil }
                     }
                 }
+            }
+        }
+        // 运行中模型反问：问题 + 快捷选项 + 自己答。
+        .sheet(item: $model.pendingQuestion) { question in
+            AskUserSheet(question: question) { text in
+                model.answerQuestion(text)
             }
         }
         // 长按用户消息点「修改」：把原文塞回输入框。
