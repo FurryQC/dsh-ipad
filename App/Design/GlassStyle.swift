@@ -164,8 +164,8 @@ struct DshGlass: ViewModifier {
                 )
             )
         } else {
-            // backdrop 是活着的壁纸视图，不是截图：卡片量出自己在全屏里的位置后，
-            // LiquidGlassCard 把屏幕大小的壁纸平移对齐到卡片背后，再交给 layerEffect 实时位移。
+            // backdrop 是活着的壁纸视图，不是截图：卡片量出自己在窗口里的位置后，
+            // LiquidGlassCard 把窗口大小的壁纸按窗口坐标对到卡片背后，再交给 layerEffect 实时位移。
             // 玻璃是不透明透镜，不再按「卡片不透明度」压 alpha —— 否则阴影和背板会透上来发黑。
             LiquidGlassCard(
                 radius: radius,
@@ -206,6 +206,12 @@ private struct GlassLiveWallpaper: View {
         return settings
     }
 
+    /// 照片/视频外扩：和 `WallpaperBackground` 的壁纸分支同一个比例（多放大 4% 再裁）。
+    /// 两边不一致时玻璃里的画面会比背后大一圈，看着就是错位。
+    /// `SettingsBackdrop`（App/SettingsPage.swift）没有这一层，所以设置页上的卡片
+    /// 仍会比真实底图大 4% —— 那是另一处，要改它就得动本文件以外的文件。
+    private static let overscan: CGFloat = 1.04
+
     @ViewBuilder
     private var wallpaper: some View {
         if store.settings.hasHTML {
@@ -224,7 +230,7 @@ private struct GlassLiveWallpaper: View {
                 autoPlay: store.isActive && !store.settings.lowPower,
                 onVideoPlay: nil
             )
-            .scaleEffect(1.04)
+            .scaleEffect(Self.overscan)
         } else {
             ZStack {
                 Theme.bgGradient
