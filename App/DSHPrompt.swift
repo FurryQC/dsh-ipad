@@ -26,7 +26,7 @@ enum DSHPrompt {
     /// - `packages/web/tool-web/src/search.ts:355-363` — `tool:web_search`（order 2000）
     /// - `packages/web/tool-web/src/fetch.ts:450-456` — `tool:web_fetch`（order 2100）
     ///
-    /// `{{model}}` 是源码里的模型名占位符，真实值见 `ipadAppendix`。
+    /// `{{model}}` 是源码里的模型名占位符，渲染时替换成设置里当前选的模型名。
     static let desktop: String = """
     You are an AI agent powered by DeepSeek Harness.
 
@@ -63,7 +63,7 @@ enum DSHPrompt {
         return """
         ## 本机限制（iPad 客户端）
 
-        上文的 `{{model}}` 是本次会话实际使用的模型名。
+        上文的模型名就是本次会话实际使用的模型。
 
         当前会话模式：\(modeLine)
 
