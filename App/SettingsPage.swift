@@ -1179,9 +1179,7 @@ struct RunLogView: View {
 
     var body: some View {
         NavigationView {
-            ZStack {
-                Theme.bg.ignoresSafeArea()
-
+            AppBackdrop {
                 ScrollView {
                     Text(model.runLogLines.isEmpty ? "还没有日志。" : model.runLogLines.joined(separator: "\n"))
                         .font(.system(size: 11, design: .monospaced))
@@ -1218,55 +1216,15 @@ struct RunLogView: View {
 // MARK: - 设置页背景
 
 /// 设置页是 fullScreenCover，不能复用主界面的 WallpaperBackground ——
-/// 那会再起一份视频 / 网页渲染层。这里只画一张静态底：
-/// 有静态壁纸就按主界面同一套几何参数铺上去（缩放/位移/模糊/压暗都跟壁纸设置走），
-/// 是视频或网页壁纸就退回渐变 + 两团光。
-///
-/// 不要在整页上再叠大半径模糊：卡片之间的留白一旦跟着糊，整页就读成一大块毛玻璃了。
+/// 那会再起一份视频 / 网页渲染层。这里传入壁纸设置里的模糊 / 压暗，
+/// 静态底本身由 `AppBackdrop` 画，全 App 共用同一套几何参数和回退渐变。
 private struct SettingsBackdrop: View {
     @ObservedObject private var store = WallpaperStore.shared
 
     var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                Theme.bg
-
-                if !store.settings.hasVideo && !store.settings.hasHTML, let image = store.image {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .scaleEffect(CGFloat(store.settings.scale))
-                        .offset(
-                            x: CGFloat(store.settings.offsetX) * geo.size.width * 0.5,
-                            y: CGFloat(store.settings.offsetY) * geo.size.height * 0.5
-                        )
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .clipped()
-                        // 和主界面 Wallpaper.swift 的 overscan 对齐（1.04），否则 dshGlass 采样会偏 4%。
-                        .scaleEffect(1.04)
-                        .blur(radius: CGFloat(store.settings.blur))
-                        .overlay(Color.black.opacity(store.settings.dim))
-                } else {
-                    Theme.bgGradient
-
-                    Circle()
-                        .fill(Theme.accent.opacity(0.28))
-                        .frame(width: geo.size.width * 0.8, height: geo.size.width * 0.8)
-                        .blur(radius: 110)
-                        .offset(x: -geo.size.width * 0.28, y: -geo.size.height * 0.22)
-
-                    Circle()
-                        .fill(Color(red: 0.38, green: 0.84, blue: 0.88).opacity(0.14))
-                        .frame(width: geo.size.width * 0.6, height: geo.size.width * 0.6)
-                        .blur(radius: 100)
-                        .offset(x: geo.size.width * 0.32, y: geo.size.height * 0.24)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-            .clipped()
+        AppBackdrop(dim: store.settings.dim, blur: store.settings.blur) {
+            EmptyView()
         }
-        .ignoresSafeArea()
     }
 }
 
