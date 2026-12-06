@@ -9,7 +9,7 @@ import UserNotifications
 /// 扩展每 N 秒截一帧交给 DeepSeek，再把结果发成系统通知。
 /// 这一页只负责配置（写进 App Group）和把用户引到系统广播入口。
 struct WatchView: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
     @State private var config = WatchShared.load()
     @State private var lastResult: String = ""
     @State private var lastAt: Date?
