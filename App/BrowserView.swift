@@ -415,7 +415,7 @@ struct BrowserWebView: UIViewRepresentable {
 struct BrowserView: View {
 
     /// 关掉自己（sheet 或 fullScreenCover 都靠它）。
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     /// 把共享桥和关闭动作交给内层：body 是主线程上下文，在这里取 @MainActor 单例不会被隔离检查拦住。
     var body: some View {
