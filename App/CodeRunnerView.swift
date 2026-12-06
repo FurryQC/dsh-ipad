@@ -82,7 +82,7 @@ sum * 2;
 /// 设置页「扩展与数据」里的入口：写一段 JS 直接跑，或从工作目录挑 .js / .html。
 struct CodeRunnerView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var code = codeRunnerExample
     @State private var output = ""
@@ -119,9 +119,14 @@ struct CodeRunnerView: View {
         .onAppear {
             reloadFiles()
         }
-        .sheet(isPresented: $showHTMLPreview) {
-            HTMLPreviewSheet(path: previewPath)
-                .preferredColorScheme(.dark)
+        .overlay {
+            if showHTMLPreview {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showHTMLPreview = false }) {
+                    HTMLPreviewSheet(path: previewPath)
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
         }
     }
 
