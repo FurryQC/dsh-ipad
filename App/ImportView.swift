@@ -3,7 +3,7 @@ import SwiftUI
 /// 导入 DeepSeek App 导出的对话包。页面独立成 View，设置页只负责挂入口。
 struct ImportView: View {
     @EnvironmentObject var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var showPicker = false
     @State private var importing = false
