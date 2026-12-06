@@ -96,7 +96,7 @@ struct HTMLPreviewView: View {
     /// 要预览的 html 文件地址。
     let fileURL: URL
     /// 关掉自己（sheet 或 fullScreenCover 都靠它）。
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
     /// 当前加载状态，默认转圈。
     @State private var state: HTMLPreviewState = .loading
     /// 刷新计数：点刷新就 +1，让包装层重载。
@@ -212,7 +212,7 @@ struct HTMLPreviewSheet: View {
     /// 相对 Workspace.root 的路径，也支持 `mount:名字/...`。
     let path: String
     /// 找不到文件时用来关掉自己。
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     /// 解析后的文件地址；路径非法（越界、含 ..）时为 nil。
     private var resolvedURL: URL? {
