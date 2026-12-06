@@ -71,108 +71,69 @@ struct SettingsPage: View {
         .preferredColorScheme(.dark)
         // 页面自带壁纸，导航栏别再画一条材质背景，否则顶部会多一道压暗的横带。
         .toolbarBackground(.hidden, for: .navigationBar)
-        .overlay {
-            if showConnection {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showConnection = false }) {
-                    ConnectionSettingsPage()
-                        .environmentObject(model)
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        // 整页类一律走系统 fullScreenCover，不能再用 DshPopup 当整页（那是浮层）。
+        .fullScreenCover(isPresented: $showConnection) {
+            ConnectionSettingsPage()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showConnection = false })
         }
-        .overlay {
-            if showGlassPage {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showGlassPage = false }) {
-                    GlassSettingsPage()
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showGlassPage) {
+            GlassSettingsPage()
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showGlassPage = false })
         }
-        .overlay {
-            if showPromptPage {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showPromptPage = false }) {
-                    SystemPromptPage()
-                        .environmentObject(model)
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showPromptPage) {
+            SystemPromptPage()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showPromptPage = false })
         }
-        .overlay {
-            if showWallpaper {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showWallpaper = false }) {
-                    WallpaperPickerView(onCustomPrompt: { prompt in
-                        showWallpaper = false
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 320_000_000)
-                            model.startCustomWallpaper(prompt: prompt)
-                        }
-                    })
-                    .preferredColorScheme(.dark)
+        .fullScreenCover(isPresented: $showWallpaper) {
+            WallpaperPickerView(onCustomPrompt: { prompt in
+                showWallpaper = false
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 320_000_000)
+                    model.startCustomWallpaper(prompt: prompt)
                 }
-                .zIndex(1000)
-            }
+            })
+            .preferredColorScheme(.dark)
+            .environment(\.dshDismiss, { showWallpaper = false })
         }
-        .overlay {
-            if showPlugins {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showPlugins = false }) {
-                    NavigationView {
-                        PluginListView(host: PluginHost.shared)
-                    }
-                    .navigationViewStyle(.stack)
-                    .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
+        .fullScreenCover(isPresented: $showPlugins) {
+            NavigationView {
+                PluginListView(host: PluginHost.shared)
             }
+            .navigationViewStyle(.stack)
+            .preferredColorScheme(.dark)
+            .environment(\.dshDismiss, { showPlugins = false })
         }
-        .overlay {
-            if showWatch {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showWatch = false }) {
-                    WatchView()
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showWatch) {
+            WatchView()
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showWatch = false })
         }
-        .overlay {
-            if showImport {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showImport = false }) {
-                    ImportView()
-                        .environmentObject(model)
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showImport) {
+            ImportView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showImport = false })
         }
-        .overlay {
-            if showCodeRunner {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showCodeRunner = false }) {
-                    CodeRunnerView()
-                        .environmentObject(model)
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showCodeRunner) {
+            CodeRunnerView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showCodeRunner = false })
         }
-        .overlay {
-            if showAgentTeam {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showAgentTeam = false }) {
-                    AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showAgentTeam) {
+            AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showAgentTeam = false })
         }
-        .overlay {
-            if showRunLog {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showRunLog = false }) {
-                    RunLogView(model: model)
-                        .preferredColorScheme(.dark)
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showRunLog) {
+            RunLogView(model: model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showRunLog = false })
         }
         .alert("自定义壁纸", isPresented: $showCustomWallpaper) {
             TextField("比如：傍晚的蓝色海面，极简", text: $customWallpaperPrompt)
@@ -511,7 +472,14 @@ struct SettingsPage: View {
 
                 Button {
                     fontNote = nil
-                    showFontImporter = true
+                    FilePick.files { urls in
+                        guard let url = urls.first else {
+                            fontNote = "已取消选择，没有导入字体。"
+                            fontNoteKind = .info
+                            return
+                        }
+                        importFont(at: url, inLibrary: false)
+                    }
                 } label: {
                     SettingsNavRow(
                         title: "导入字体文件",
@@ -608,7 +576,7 @@ struct SettingsPage: View {
         case .success:
             return Theme.success
         case .failure:
-            return Theme.warning
+            return Theme.danger
         }
     }
 
@@ -675,7 +643,7 @@ struct SettingsPage: View {
                 switch outcome {
                 case .success(let font):
                     model.customFontName = font.postScriptName
-                    fontNote = "已导入并应用：\(font.displayName)"
+                    fontNote = "已导入：\(font.displayName)"
                     fontNoteKind = .success
                 case .failure(let error):
                     fontNote = "导入失败：\(fontErrorText(error))"
@@ -766,12 +734,7 @@ struct SettingsPage: View {
 
                 SettingsDivider()
 
-                Button {
-                    model.pickerRequest = .folders
-                } label: {
-                    SettingsNavRow(title: "添加外部文件夹")
-                }
-                .buttonStyle(.plain)
+                ExternalFolderRow()
 
                 if !mounts.isEmpty {
                     SettingsDivider()
@@ -1865,5 +1828,89 @@ struct SettingsPillRow: View {
             }
         }
         .frame(minHeight: 44)
+    }
+}
+
+// MARK: - 添加外部文件夹
+
+/// 「添加外部文件夹」自己管选择器和反馈。
+///
+/// 设置页的 mounts 列表挂在父视图的 @State 上，这里只负责加书签、
+/// 抬 `mountsVersion` 让父视图重新读 MountStore，然后把自己这一行的
+/// 成功 / 失败原因显示出来 —— 不能静默。
+private struct ExternalFolderRow: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var busy = false
+    @State private var note: String?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                pickFolder()
+            } label: {
+                SettingsNavRow(
+                    title: "添加外部文件夹",
+                    detail: "选一个文件夹并授权，之后用 mount:文件夹名/… 访问",
+                    trailingDetail: busy ? "授权中" : nil
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+
+            if let note = note {
+                Text(note)
+                    .font(.system(size: 11))
+                    .foregroundColor(failed ? Theme.danger : Theme.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private func pickFolder() {
+        note = nil
+        FilePick.folder { url in
+            guard let url = url else {
+                failed = false
+                note = "已取消选择，没有添加文件夹。"
+                return
+            }
+
+            busy = true
+            failed = false
+            note = "正在授权「\(url.lastPathComponent)」…"
+
+            DispatchQueue.global(qos: .userInitiated).async {
+                let outcome: Result<MountedFolder, Error> = Result { try MountStore.shared.add(url: url) }
+                DispatchQueue.main.async {
+                    busy = false
+                    switch outcome {
+                    case .success(let mount):
+                        model.mountsVersion += 1
+                        failed = false
+                        note = "已添加外部文件夹：\(mount.name)"
+                        model.toast = "已授权文件夹：\(mount.name)"
+                    case .failure(let error):
+                        failed = true
+                        note = "添加失败：\(mountErrorText(error))"
+                    }
+                }
+            }
+        }
+    }
+
+    private func mountErrorText(_ error: Error) -> String {
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription,
+           !description.isEmpty {
+            return description
+        }
+        let nsError = error as NSError
+        if nsError.localizedDescription.isEmpty {
+            return "未知错误（\(nsError.domain) \(nsError.code)）"
+        }
+        return "\(nsError.localizedDescription)（错误码 \(nsError.code)）"
     }
 }
