@@ -50,10 +50,15 @@ struct RootView: View {
                 .ignoresSafeArea()
             }
             // 屏幕识别需要用户点一次系统广播按钮，这里弹出解释 + 那个按钮。
-            .sheet(isPresented: $model.showWatchStart) {
-                WatchStartSheet()
-                    .environmentObject(model)
-                    .ignoresSafeArea()
+            .overlay {
+                if model.showWatchStart {
+                    DshPopup(title: "", presentation: .fullScreen, onClose: { model.showWatchStart = false }) {
+                        WatchStartSheet()
+                            .environmentObject(model)
+                            .ignoresSafeArea()
+                    }
+                    .zIndex(1000)
+                }
             }
 
             // 启动动画盖在最上层，自己跑完 1.66 秒后回调。下面这层透明蒙板拦住这期间的触摸。
@@ -280,57 +285,48 @@ private struct AskUserSheet: View {
     @State private var draft = ""
 
     var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(question.question)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    ForEach(question.options, id: \.self) { option in
-                        Button {
-                            onSubmit(option)
-                        } label: {
-                            Text(option)
-                                .font(.system(size: 15))
-                                .foregroundColor(.primary)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 11)
-                                .background(Color(.secondarySystemBackground))
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    VStack(spacing: 10) {
-                        TextField("自己答", text: $draft)
-                            .textFieldStyle(.plain)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(question.question)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(Theme.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(question.options, id: \.self) { option in
+                    Button {
+                        onSubmit(option)
+                    } label: {
+                        Text(option)
+                            .font(.system(size: 15))
+                            .foregroundColor(Theme.textPrimary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 11)
-                            .background(Color(.secondarySystemBackground))
+                            .background(Color.white.opacity(0.06))
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        Button("提交") {
-                            onSubmit(draft)
-                        }
-                        .font(.system(size: 15, weight: .semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .background(Color.accentColor.opacity(0.16))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                    .buttonStyle(.plain)
                 }
-                .padding(20)
-            }
-            .navigationTitle("回答一下")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { onSubmit("（用户关掉了问题）") }
+                VStack(spacing: 10) {
+                    TextField("自己答", text: $draft)
+                        .textFieldStyle(.plain)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 11)
+                        .background(Color.white.opacity(0.06))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Button("提交") {
+                        onSubmit(draft)
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Theme.accent.opacity(0.16))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
+            .padding(.vertical, 2)
         }
-        .navigationViewStyle(.stack)
+        .frame(maxHeight: 460)
     }
 }
 
@@ -344,6 +340,10 @@ struct ChatCard: View {
     @State private var showBrowser = false
     @State private var draft = ""
     @State private var showAttachPanel = false
+    /// 工具结果里的 HTML 预览交给整张卡片来弹，避免小卡片自己开全屏页。
+    @State private var htmlPreviewPath: String?
+    @State private var showSkillsPanel = false
+    @State private var skillChoice: SkillChoice?
     /// 用户自己往上翻时停掉自动跟随；新消息、重新发送、点「回到底部」再打开。
     @State private var autoScroll = true
 
@@ -360,39 +360,93 @@ struct ChatCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .dshGlass()
-        .fullScreenCover(isPresented: $showSettings) {
-            SettingsPage().environmentObject(model)
-        }
-        .fullScreenCover(isPresented: $showBrowser) {
-            BrowserView()
-        }
-        .sheet(isPresented: $showAttachPanel) {
-            AttachmentPanel()
-                .environmentObject(model)
-        }
-        // 长按消息选「选择文本」：内容暂存在 model 里，用独立 sheet 展示，方便手动拖选、复制。
-        .sheet(isPresented: Binding(
-            get: { model.textSelection != nil },
-            set: { if !$0 { model.textSelection = nil } }
-        )) {
-            NavigationView {
-                ScrollView {
-                    Text(model.textSelection ?? "")
-                        .textSelection(.enabled)
-                        .padding()
+        .overlay {
+            if showSettings {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showSettings = false }) {
+                    SettingsPage().environmentObject(model)
                 }
-                .navigationTitle("选择文本")
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("完成") { model.textSelection = nil }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if showBrowser {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showBrowser = false }) {
+                    BrowserView()
+                }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if showAttachPanel {
+                DshPopup(title: "附件", presentation: .window, onClose: { showAttachPanel = false }) {
+                    AttachmentPanel()
+                        .environmentObject(model)
+                }
+                .zIndex(1000)
+            }
+        }
+        // 长按消息选「选择文本」：内容暂存在 model 里，用小窗展示，方便手动拖选、复制。
+        .overlay {
+            if let selection = model.textSelection {
+                DshPopup(title: "选择文本", presentation: .window, onClose: { model.textSelection = nil }) {
+                    ScrollView {
+                        Text(selection)
+                            .textSelection(.enabled)
+                            .padding()
                     }
+                    .frame(maxHeight: 420)
                 }
+                .zIndex(1000)
             }
         }
         // 运行中模型反问：问题 + 快捷选项 + 自己答。
-        .sheet(item: $model.pendingQuestion) { question in
-            AskUserSheet(question: question) { text in
-                model.answerQuestion(text)
+        .overlay {
+            if let question = model.pendingQuestion {
+                DshPopup(
+                    title: "回答一下",
+                    presentation: .window,
+                    onClose: { model.answerQuestion("（用户关掉了问题）") }
+                ) {
+                    AskUserSheet(question: question) { text in
+                        model.answerQuestion(text)
+                    }
+                }
+                .zIndex(1000)
+            }
+        }
+        // 小卡片上不适合自己开弹窗：HTML 预览、技能面板统一挂到整张对话卡片上。
+        .overlay {
+            if let path = htmlPreviewPath {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { htmlPreviewPath = nil }) {
+                    HTMLPreviewSheet(path: path)
+                }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if showSkillsPanel {
+                DshPopup(title: "", presentation: .window, onClose: { showSkillsPanel = false }) {
+                    SkillsPanel { choice in
+                        showSkillsPanel = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                            skillChoice = choice
+                        }
+                    }
+                }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if let choice = skillChoice {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { skillChoice = nil }) {
+                    switch choice {
+                    case .aiDetect:
+                        AiDetectView()
+                    case .projectMaker:
+                        ProjectMakerView()
+                    }
+                }
+                .zIndex(1001)
             }
         }
         // 长按用户消息点「修改」：把原文塞回输入框。
@@ -701,11 +755,12 @@ struct ChatCard: View {
                     ForEach(groupedRows) { row in
                         switch row {
                         case .single(let item):
-                            MessageRow(item: item).id(item.id)
+                            MessageRow(item: item, onPreviewHTML: { path in htmlPreviewPath = path }).id(item.id)
                         case .process(let id, let items):
                             ProcessGroup(items: items,
                                          seconds: seconds(for: row),
-                                         isRunning: model.isRunning && id == lastProcessID)
+                                         isRunning: model.isRunning && id == lastProcessID,
+                                         onPreviewHTML: { path in htmlPreviewPath = path })
                                 .id(id)
                         case .watch(let id, let items):
                             WatchGroup(items: items).id(id)
@@ -834,7 +889,7 @@ struct ChatCard: View {
                     }
                     .buttonStyle(.plain)
                 }
-                SkillsButton(onPick: { _ in })
+                SkillsButton(onTap: { showSkillsPanel = true })
                 if model.isRunning {
                     HStack(spacing: 5) {
                         Image(systemName: "bolt.fill").font(.system(size: 9, weight: .semibold))
@@ -882,6 +937,7 @@ struct ChatCard: View {
 
 struct MessageRow: View {
     let item: ChatItem
+    var onPreviewHTML: ((String) -> Void)? = nil
     @EnvironmentObject private var model: AppModel
     @State private var shareItems: [Any]?
 
@@ -892,7 +948,7 @@ struct MessageRow: View {
         case .assistant:
             assistantRow
         case .tool:
-            ToolCard(item: item)
+            ToolCard(item: item, onPreviewHTML: onPreviewHTML ?? { _ in })
         }
     }
 
@@ -1052,12 +1108,14 @@ struct ProcessGroup: View {
     let items: [ChatItem]
     let seconds: Double?
     let isRunning: Bool
+    var onPreviewHTML: ((String) -> Void)? = nil
     @State private var expanded: Bool
 
-    init(items: [ChatItem], seconds: Double?, isRunning: Bool) {
+    init(items: [ChatItem], seconds: Double?, isRunning: Bool, onPreviewHTML: ((String) -> Void)? = nil) {
         self.items = items
         self.seconds = seconds
         self.isRunning = isRunning
+        self.onPreviewHTML = onPreviewHTML
         _expanded = State(initialValue: isRunning)
     }
 
@@ -1085,7 +1143,7 @@ struct ProcessGroup: View {
             if expanded {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(items) { item in
-                        MessageRow(item: item)
+                        MessageRow(item: item, onPreviewHTML: onPreviewHTML)
                     }
                 }
                 .padding(.leading, 4)
@@ -1326,7 +1384,7 @@ struct DocumentPicker: UIViewControllerRepresentable {
 
 struct AttachmentPanel: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var pickerItems: [PhotosPickerItem] = []
     @State private var showCamera = false
@@ -1335,10 +1393,6 @@ struct AttachmentPanel: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Capsule()
-                .fill(Color.white.opacity(0.18))
-                .frame(width: 38, height: 4)
-                .padding(.top, 10)
             HStack(spacing: 10) {
                 PhotosPicker(selection: $pickerItems, maxSelectionCount: 6, matching: .images, photoLibrary: .shared()) {
                     panelButton("相册", systemImage: "photo.on.rectangle")
@@ -1349,7 +1403,7 @@ struct AttachmentPanel: View {
                     panelButton("拍照", systemImage: "camera")
                 }
                 Button {
-                    // 面板自己就是一张 sheet，再从它上面弹系统选择器是允许的（iPadOS 会叠加显示）。
+                    // 面板自己是一层自绘弹窗，再从它上面弹系统选择器是允许的（iPadOS 会叠加显示）。
                     showFiles = true
                 } label: {
                     panelButton("文件", systemImage: "paperclip")
@@ -1361,8 +1415,8 @@ struct AttachmentPanel: View {
 
             Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(AppBackdrop { EmptyView() })
+        .frame(maxWidth: .infinity, alignment: .top)
+        .background(Color.clear)
         .onChange(of: pickerItems) { items in
             guard !items.isEmpty else { return }
             Task {
@@ -1556,9 +1610,9 @@ struct ToolChip: View {
 
 struct ToolCard: View {
     let item: ChatItem
+    /// 预览交给宿主页面，避免在小卡片上叠弹窗导致尺寸不够。
+    var onPreviewHTML: (String) -> Void = { _ in }
     @State private var expanded = false
-    /// 工具结果里出现 html 路径时，用这个 sheet 展示预览。
-    @State private var showHTMLPreview = false
 
     private var color: Color { item.isError ? Theme.danger : Theme.textSecondary }
     private var title: String { item.toolName ?? "工具结果" }
@@ -1616,7 +1670,7 @@ struct ToolCard: View {
                 if previewHTMLPath != nil {
                     Divider().overlay(Color.white.opacity(0.08))
                     Button {
-                        showHTMLPreview = true
+                        if let path = previewHTMLPath { onPreviewHTML(path) }
                     } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "doc.text.magnifyingglass")
@@ -1642,11 +1696,6 @@ struct ToolCard: View {
                 .strokeBorder(item.isError ? Theme.danger.opacity(0.35) : Color.white.opacity(0.07),
                               lineWidth: 1)
         )
-        .sheet(isPresented: $showHTMLPreview) {
-            if let path = previewHTMLPath {
-                HTMLPreviewSheet(path: path)
-            }
-        }
     }
 
     private var firstLine: String {
@@ -1659,7 +1708,7 @@ struct ToolCard: View {
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
     @State private var showKey = false
     @State private var keyError: String?
     @State private var mounts: [MountedFolder] = []
@@ -1876,21 +1925,26 @@ struct SettingsView: View {
             .onChange(of: model.mountsVersion) { _ in
                 mounts = MountStore.shared.mounts
             }
-            .sheet(isPresented: $showWallpaperSheet) {
-                WallpaperPickerView()
-            }
-            .sheet(isPresented: $showPluginsSheet) {
-                NavigationView {
-                    PluginListView(host: PluginHost.shared)
-                        .navigationTitle("插件")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("完成") { showPluginsSheet = false }
-                            }
-                        }
+            .overlay {
+                if showWallpaperSheet {
+                    DshPopup(title: "", presentation: .fullScreen, onClose: { showWallpaperSheet = false }) {
+                        WallpaperPickerView()
+                    }
+                    .zIndex(1000)
                 }
-                .navigationViewStyle(.stack)
+            }
+            .overlay {
+                if showPluginsSheet {
+                    DshPopup(title: "", presentation: .fullScreen, onClose: { showPluginsSheet = false }) {
+                        NavigationView {
+                            PluginListView(host: PluginHost.shared)
+                                .navigationTitle("插件")
+                                .navigationBarTitleDisplayMode(.inline)
+                        }
+                        .navigationViewStyle(.stack)
+                    }
+                    .zIndex(1000)
+                }
             }
             .alert("文件夹没授权上", isPresented: Binding(
                 get: { mountError != nil },
