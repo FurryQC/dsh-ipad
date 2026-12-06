@@ -102,15 +102,19 @@ struct DshPopup<Content: View>: View {
 
     // MARK: - 窗口形态
 
-    /// 两层近似可调模糊：一层黑压暗，一层材质按滑杆值加深。
-    /// 0 = 只有 0.15 的压暗；40 = 0.45 压暗 + 全强度材质。
+    /// 背景只做模糊，不叠黑色压暗；滑杆控制模糊层的厚度（材质越厚越糊）。
     private var windowBackdrop: some View {
-        ZStack {
-            Color.black.opacity(0.15 + 0.30 * (blur / 40))
-            VisualEffectBlur(style: .systemUltraThinMaterialDark)
-                .opacity(min(1, blur / 24))
+        VisualEffectBlur(style: blurStyle)
+            .contentShape(Rectangle())
+    }
+
+    private var blurStyle: UIBlurEffect.Style {
+        switch blur {
+        case ..<8: return .systemUltraThinMaterial
+        case ..<18: return .systemThinMaterial
+        case ..<30: return .systemMaterial
+        default: return .systemThickMaterial
         }
-        .contentShape(Rectangle())
     }
 
     private func windowCard(in geo: GeometryProxy) -> some View {
