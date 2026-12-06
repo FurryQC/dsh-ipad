@@ -53,6 +53,10 @@ final class AppModel: ObservableObject {
     @Published var cardOpacity: Double {
         didSet { UserDefaults.standard.set(cardOpacity, forKey: Keys.cardOpacity) }
     }
+    /// 自绘弹窗背景的模糊强度：0 = 只压暗，40 = 最强。默认 16。
+    @Published var sheetBlur: Double {
+        didSet { UserDefaults.standard.set(sheetBlur, forKey: Keys.sheetBlur) }
+    }
     /// 输入框里已经选好、还没发出去的图片和文件。
     @Published var pendingAttachments: [AttachmentRef] = []
 
@@ -133,6 +137,7 @@ final class AppModel: ObservableObject {
         static let chatWeb = "dsh.chatWeb"
         static let accentName = "dsh.accentName"
         static let customFontName = "dsh.customFontName"
+        static let sheetBlur = "dsh.sheetBlur"
     }
 
     // MARK: - 生命周期
@@ -148,6 +153,7 @@ final class AppModel: ObservableObject {
         chatWebEnabled = defaults.object(forKey: Keys.chatWeb) as? Bool ?? false
         let opacity = defaults.object(forKey: Keys.cardOpacity) as? Double ?? 0.72
         cardOpacity = opacity < 0.15 ? 0.72 : min(opacity, 1.0)
+        sheetBlur = min(max(defaults.object(forKey: Keys.sheetBlur) as? Double ?? 16, 0), 40)
         let accentID = Theme.normalizedAccentID(defaults.string(forKey: Keys.accentName) ?? Theme.defaultAccentID)
         accentName = accentID
         Theme.applyAccent(id: accentID)
@@ -180,6 +186,9 @@ final class AppModel: ObservableObject {
         if let web = defaults.object(forKey: Keys.chatWeb) as? Bool { chatWebEnabled = web }
         if let opacity = defaults.object(forKey: "dsh.cardOpacity") as? Double, opacity >= 0.15 {
             cardOpacity = min(opacity, 1.0)
+        }
+        if let blur = defaults.object(forKey: Keys.sheetBlur) as? Double {
+            sheetBlur = min(max(blur, 0), 40)
         }
         if let accent = defaults.string(forKey: Keys.accentName) {
             accentName = Theme.normalizedAccentID(accent)
