@@ -714,7 +714,7 @@ struct WallpaperPickerView: View {
     /// 这一页不自己起对话：起对话、拼提示词是调用方的事。
     private let onCustomPrompt: ((String) -> Void)?
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
     @State private var pickedItem: PhotosPickerItem?
     @State private var pickedVideoItem: PhotosPickerItem?
     @State private var showVideoImporter = false
