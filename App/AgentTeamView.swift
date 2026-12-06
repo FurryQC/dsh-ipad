@@ -8,7 +8,7 @@ struct AgentTeamView: View {
     var baseURL: String
     var model: String
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
     @StateObject private var runner = AgentTeamRunner()
     @ObservedObject private var wallpaper = WallpaperStore.shared
 
