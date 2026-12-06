@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// 外层导航由调用方提供，例如 `NavigationView { PluginListView(host: .shared) }`。
 struct PluginListView: View {
     @ObservedObject var host: PluginHost
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var isImporting = false
     @State private var showAlert = false
@@ -42,9 +43,14 @@ struct PluginListView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(AppBackdrop { EmptyView() })
         .navigationTitle("插件")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button("完成") { dismiss() }
+            }
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button(action: { isImporting = true }) {
                     Image(systemName: "plus")
