@@ -49,16 +49,12 @@ struct RootView: View {
                 }
                 .ignoresSafeArea()
             }
-            // 屏幕识别需要用户点一次系统广播按钮，这里弹出解释 + 那个按钮。
-            .overlay {
-                if model.showWatchStart {
-                    DshPopup(title: "", presentation: .fullScreen, onClose: { model.showWatchStart = false }) {
-                        WatchStartSheet()
-                            .environmentObject(model)
-                            .ignoresSafeArea()
-                    }
-                    .zIndex(1000)
-                }
+            // 屏幕识别需要用户点一次系统广播按钮：整页解释 + 那个按钮。
+            .fullScreenCover(isPresented: $model.showWatchStart) {
+                WatchStartSheet()
+                    .environmentObject(model)
+                    .ignoresSafeArea()
+                    .environment(\.dshDismiss, { model.showWatchStart = false })
             }
 
             // 启动动画盖在最上层，自己跑完 1.66 秒后回调。下面这层透明蒙板拦住这期间的触摸。
@@ -72,6 +68,8 @@ struct RootView: View {
                 .zIndex(10)
             }
         }
+        // 小窗（附件 / 选择文本 / AI 反问 / 技能）挂在整屏的根视图上，才会居中于屏幕。
+        .overlay { PopupHost() }
         .onChange(of: showSplash) { showing in
             guard !showing else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -278,7 +276,7 @@ struct SidebarCard: View {
 }
 
 /// 运行中模型反问用户：问题 + 快捷选项 + 自己答。
-private struct AskUserSheet: View {
+struct AskUserSheet: View {
     let question: PendingQuestion
     let onSubmit: (String) -> Void
 
@@ -334,16 +332,15 @@ private struct AskUserSheet: View {
 
 struct ChatCard: View {
     @EnvironmentObject private var model: AppModel
+    /// 小窗状态写到这里，由根视图的 `PopupHost` 统一呈现。
+    @EnvironmentObject private var popupCenter: PopupCenter
     @Binding var showSidebar: Bool
 
     @State private var showSettings = false
     @State private var showBrowser = false
     @State private var draft = ""
-    @State private var showAttachPanel = false
     /// 工具结果里的 HTML 预览交给整张卡片来弹，避免小卡片自己开全屏页。
     @State private var htmlPreviewPath: String?
-    @State private var showSkillsPanel = false
-    @State private var skillChoice: SkillChoice?
     /// 用户自己往上翻时停掉自动跟随；新消息、重新发送、点「回到底部」再打开。
     @State private var autoScroll = true
 
@@ -360,93 +357,45 @@ struct ChatCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .dshGlass()
-        .overlay {
-            if showSettings {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showSettings = false }) {
-                    SettingsPage().environmentObject(model)
-                }
-                .zIndex(1000)
-            }
+        // 整页类一律走系统 fullScreenCover：盖满全屏，不再用 DshPopup 当整页。
+        .fullScreenCover(isPresented: $showSettings) {
+            SettingsPage()
+                .environmentObject(model)
+                .environment(\.dshDismiss, { showSettings = false })
         }
-        .overlay {
-            if showBrowser {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { showBrowser = false }) {
-                    BrowserView()
-                }
-                .zIndex(1000)
-            }
+        .fullScreenCover(isPresented: $showBrowser) {
+            BrowserView()
+                .environment(\.dshDismiss, { showBrowser = false })
         }
-        .overlay {
-            if showAttachPanel {
-                DshPopup(title: "附件", presentation: .window, onClose: { showAttachPanel = false }) {
-                    AttachmentPanel()
-                        .environmentObject(model)
-                }
-                .zIndex(1000)
-            }
-        }
-        // 长按消息选「选择文本」：内容暂存在 model 里，用小窗展示，方便手动拖选、复制。
-        .overlay {
-            if let selection = model.textSelection {
-                DshPopup(title: "选择文本", presentation: .window, onClose: { model.textSelection = nil }) {
-                    ScrollView {
-                        Text(selection)
-                            .textSelection(.enabled)
-                            .padding()
-                    }
-                    .frame(maxHeight: 420)
-                }
-                .zIndex(1000)
-            }
-        }
-        // 运行中模型反问：问题 + 快捷选项 + 自己答。
-        .overlay {
-            if let question = model.pendingQuestion {
-                DshPopup(
-                    title: "回答一下",
-                    presentation: .window,
-                    onClose: { model.answerQuestion("（用户关掉了问题）") }
-                ) {
-                    AskUserSheet(question: question) { text in
-                        model.answerQuestion(text)
-                    }
-                }
-                .zIndex(1000)
-            }
-        }
-        // 小卡片上不适合自己开弹窗：HTML 预览、技能面板统一挂到整张对话卡片上。
-        .overlay {
+        // 工具结果里的 HTML 预览同样整页呈现。
+        .fullScreenCover(isPresented: Binding(
+            get: { htmlPreviewPath != nil },
+            set: { if !$0 { htmlPreviewPath = nil } }
+        )) {
             if let path = htmlPreviewPath {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { htmlPreviewPath = nil }) {
-                    HTMLPreviewSheet(path: path)
-                }
-                .zIndex(1000)
+                HTMLPreviewSheet(path: path)
+                    .environment(\.dshDismiss, { htmlPreviewPath = nil })
             }
         }
-        .overlay {
-            if showSkillsPanel {
-                DshPopup(title: "", presentation: .window, onClose: { showSkillsPanel = false }) {
-                    SkillsPanel { choice in
-                        showSkillsPanel = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                            skillChoice = choice
-                        }
-                    }
+        // 技能面板选中的「AI 查重 / 写程序」是整页，不是小窗。
+        .fullScreenCover(item: $popupCenter.skillChoice) { choice in
+            Group {
+                switch choice {
+                case .aiDetect:
+                    AiDetectView()
+                case .projectMaker:
+                    ProjectMakerView()
                 }
-                .zIndex(1000)
             }
+            .environment(\.dshDismiss, { popupCenter.skillChoice = nil })
         }
-        .overlay {
-            if let choice = skillChoice {
-                DshPopup(title: "", presentation: .fullScreen, onClose: { skillChoice = nil }) {
-                    switch choice {
-                    case .aiDetect:
-                        AiDetectView()
-                    case .projectMaker:
-                        ProjectMakerView()
-                    }
-                }
-                .zIndex(1001)
+        // 附件 / 选择文本 / AI 反问 / 技能列表是小窗，交给根部 PopupHost 才会居中于屏幕。
+        // 用 PendingQuestion 的 id 观察：这个类型不是 Equatable，直接观察整个值编译不过。
+        .onChange(of: model.pendingQuestion?.id) { _ in
+            if let question = model.pendingQuestion {
+                popupCenter.current = .askUser(question)
+            } else if popupCenter.current?.isAskUser == true {
+                popupCenter.current = nil
             }
         }
         // 长按用户消息点「修改」：把原文塞回输入框。
@@ -861,7 +810,7 @@ struct ChatCard: View {
             }
             HStack(spacing: 8) {
                 Button {
-                    showAttachPanel = true
+                    popupCenter.current = .attach
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .semibold))
@@ -889,7 +838,7 @@ struct ChatCard: View {
                     }
                     .buttonStyle(.plain)
                 }
-                SkillsButton(onTap: { showSkillsPanel = true })
+                SkillsButton(onTap: { popupCenter.current = .skills })
                 if model.isRunning {
                     HStack(spacing: 5) {
                         Image(systemName: "bolt.fill").font(.system(size: 9, weight: .semibold))
@@ -939,6 +888,8 @@ struct MessageRow: View {
     let item: ChatItem
     var onPreviewHTML: ((String) -> Void)? = nil
     @EnvironmentObject private var model: AppModel
+    /// 「选择文本」的小窗由根部 PopupHost 呈现。
+    @EnvironmentObject private var popupCenter: PopupCenter
     @State private var shareItems: [Any]?
 
     var body: some View {
@@ -987,7 +938,7 @@ struct MessageRow: View {
                     Label("复制", systemImage: "doc.on.doc")
                 }
                 Button {
-                    model.textSelection = item.text
+                    popupCenter.current = .textSelection(item.text)
                 } label: {
                     Label("选择文本", systemImage: "text.cursor")
                 }
@@ -1026,7 +977,7 @@ struct MessageRow: View {
                 Label("复制", systemImage: "doc.on.doc")
             }
             Button {
-                model.textSelection = item.text
+                popupCenter.current = .textSelection(item.text)
             } label: {
                 Label("选择文本", systemImage: "text.cursor")
             }
@@ -1403,8 +1354,24 @@ struct AttachmentPanel: View {
                     panelButton("拍照", systemImage: "camera")
                 }
                 Button {
-                    // 面板自己是一层自绘弹窗，再从它上面弹系统选择器是允许的（iPadOS 会叠加显示）。
-                    showFiles = true
+                    // 面板自己是一层自绘弹窗，SwiftUI 的 .sheet 挂在这层收不到回调，
+                    // 直接从最顶层控制器弹 UIKit 选择器。
+                    FilePick.files(allowsMultiple: true) { urls in
+                        guard let first = urls.first else {
+                            errorText = "已取消选择文件。"
+                            return
+                        }
+                        // 统一交给 AppModel：它负责安全作用域访问、iCloud 下载兜底和错误文案。
+                        // 失败必须在面板里当场弹出来 —— 面板盖着的时候底层 toast 看不见。
+                        if let failure = model.importAttachment(from: first) {
+                            errorText = failure
+                            return
+                        }
+                        for url in urls.dropFirst() {
+                            _ = model.importAttachment(from: url)
+                        }
+                        dismiss()
+                    }
                 } label: {
                     panelButton("文件", systemImage: "paperclip")
                 }
