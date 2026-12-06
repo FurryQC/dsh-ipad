@@ -11,19 +11,12 @@ enum SkillChoice: String, Identifiable {
 
 /// 输入栏里的「技能」胶囊按钮。
 ///
-/// 自己带面板和两个功能页：点「技能」弹面板，选一项后收起面板、全屏打开对应页面。
-/// 外部只需要挂一行 `SkillsButton(onPick: { _ in })`。
+/// 面板和两个功能页由宿主页面（ChatCard）负责展示，按钮只负责发出点击。
 struct SkillsButton: View {
-    var onPick: (SkillChoice) -> Void
-
-    @State private var showPanel = false
-    @State private var pending: SkillChoice?
-    @State private var route: SkillChoice?
+    var onTap: () -> Void
 
     var body: some View {
-        Button {
-            showPanel = true
-        } label: {
+        Button(action: onTap) {
             HStack(spacing: 4) {
                 Image(systemName: "wand.and.stars")
                     .font(.system(size: 12, weight: .semibold))
@@ -36,26 +29,6 @@ struct SkillsButton: View {
             .background(Capsule().fill(Color.white.opacity(0.08)))
         }
         .buttonStyle(.plain)
-        .sheet(isPresented: $showPanel, onDismiss: {
-            if let choice = pending {
-                pending = nil
-                route = choice
-            }
-        }) {
-            SkillsPanel { choice in
-                pending = choice
-                onPick(choice)
-                showPanel = false
-            }
-        }
-        .fullScreenCover(item: $route) { choice in
-            switch choice {
-            case .aiDetect:
-                AiDetectView()
-            case .projectMaker:
-                ProjectMakerView()
-            }
-        }
     }
 }
 
@@ -63,7 +36,7 @@ struct SkillsButton: View {
 struct SkillsPanel: View {
     var onPick: (SkillChoice) -> Void
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     var body: some View {
         NavigationView {
