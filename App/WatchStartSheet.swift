@@ -4,7 +4,7 @@ import SwiftUI
 /// 系统广播按钮。
 struct WatchStartSheet: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     var body: some View {
         NavigationView {
