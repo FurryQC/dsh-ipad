@@ -19,7 +19,7 @@ struct AiReport: Equatable {
 /// AI 生成率评估页。
 struct AiDetectView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var text = ""
     @State private var isRunning = false
