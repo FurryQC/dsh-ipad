@@ -120,7 +120,7 @@ struct ProjectFile: Identifiable {
 /// 写程序 / 工程包：选模板、提需求、拿一组文件、打包导出。
 struct ProjectMakerView: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var template: ProjectTemplate = .fabricMod
     @State private var requirement = ""
@@ -181,8 +181,13 @@ struct ProjectMakerView: View {
         }
         .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
-        .sheet(item: $peeking) { file in
-            FilePeekSheet(file: file)
+        .overlay {
+            if let file = peeking {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { peeking = nil }) {
+                    FilePeekSheet(file: file)
+                }
+                .zIndex(1000)
+            }
         }
         .fileExporter(isPresented: $showExporter,
                       document: exportDocument,
@@ -662,7 +667,7 @@ struct ProjectMakerView: View {
 struct FilePeekSheet: View {
     let file: ProjectFile
 
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var content = ""
     @State private var failure: String?
@@ -722,8 +727,13 @@ struct FilePeekSheet: View {
         .onAppear {
             load()
         }
-        .fullScreenCover(isPresented: $showWeb) {
-            HTMLPreviewSheet(path: Workspace.relativePath(of: file.url))
+        .overlay {
+            if showWeb {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showWeb = false }) {
+                    HTMLPreviewSheet(path: Workspace.relativePath(of: file.url))
+                }
+                .zIndex(1000)
+            }
         }
     }
 
