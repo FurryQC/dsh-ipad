@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 
 struct SettingsPage: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
     @ObservedObject private var glass = GlassStore.shared
 
     @State private var showConnection = false
@@ -27,6 +27,17 @@ struct SettingsPage: View {
     @State private var mounts: [MountedFolder] = []
     @State private var showFontImporter = false
     @State private var fontNote: String?
+    @State private var fontNoteKind: FontNoteKind = .info
+    @State private var fontBusy = false
+    @State private var fontCandidates: [FontCandidate] = []
+    @State private var showFontCandidates = false
+
+    /// 字体卡提示的三种状态，用来决定文字颜色。
+    private enum FontNoteKind {
+        case info
+        case success
+        case failure
+    }
 
     var body: some View {
         ZStack {
@@ -60,57 +71,108 @@ struct SettingsPage: View {
         .preferredColorScheme(.dark)
         // 页面自带壁纸，导航栏别再画一条材质背景，否则顶部会多一道压暗的横带。
         .toolbarBackground(.hidden, for: .navigationBar)
-        .fullScreenCover(isPresented: $showConnection) {
-            ConnectionSettingsPage()
-                .environmentObject(model)
-                .preferredColorScheme(.dark)
-        }
-        .fullScreenCover(isPresented: $showGlassPage) {
-            GlassSettingsPage()
-                .preferredColorScheme(.dark)
-        }
-        .fullScreenCover(isPresented: $showPromptPage) {
-            SystemPromptPage()
-                .environmentObject(model)
-                .preferredColorScheme(.dark)
-        }
-        .sheet(isPresented: $showWallpaper) {
-            WallpaperPickerView(onCustomPrompt: { prompt in
-                showWallpaper = false
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 320_000_000)
-                    model.startCustomWallpaper(prompt: prompt)
+        .overlay {
+            if showConnection {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showConnection = false }) {
+                    ConnectionSettingsPage()
+                        .environmentObject(model)
+                        .preferredColorScheme(.dark)
                 }
-            })
-            .preferredColorScheme(.dark)
-        }
-        .sheet(isPresented: $showPlugins) {
-            NavigationView {
-                PluginListView(host: PluginHost.shared)
+                .zIndex(1000)
             }
-            .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showWatch) {
-            WatchView()
-                .preferredColorScheme(.dark)
+        .overlay {
+            if showGlassPage {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showGlassPage = false }) {
+                    GlassSettingsPage()
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
         }
-        .sheet(isPresented: $showImport) {
-            ImportView()
-                .environmentObject(model)
-                .preferredColorScheme(.dark)
+        .overlay {
+            if showPromptPage {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showPromptPage = false }) {
+                    SystemPromptPage()
+                        .environmentObject(model)
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
         }
-        .sheet(isPresented: $showCodeRunner) {
-            CodeRunnerView()
-                .environmentObject(model)
-                .preferredColorScheme(.dark)
+        .overlay {
+            if showWallpaper {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showWallpaper = false }) {
+                    WallpaperPickerView(onCustomPrompt: { prompt in
+                        showWallpaper = false
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 320_000_000)
+                            model.startCustomWallpaper(prompt: prompt)
+                        }
+                    })
+                    .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
         }
-        .sheet(isPresented: $showAgentTeam) {
-            AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
-                .preferredColorScheme(.dark)
+        .overlay {
+            if showPlugins {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showPlugins = false }) {
+                    NavigationView {
+                        PluginListView(host: PluginHost.shared)
+                    }
+                    .navigationViewStyle(.stack)
+                    .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
         }
-        .sheet(isPresented: $showRunLog) {
-            RunLogView(model: model)
-                .preferredColorScheme(.dark)
+        .overlay {
+            if showWatch {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showWatch = false }) {
+                    WatchView()
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if showImport {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showImport = false }) {
+                    ImportView()
+                        .environmentObject(model)
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if showCodeRunner {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showCodeRunner = false }) {
+                    CodeRunnerView()
+                        .environmentObject(model)
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if showAgentTeam {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showAgentTeam = false }) {
+                    AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
+        }
+        .overlay {
+            if showRunLog {
+                DshPopup(title: "", presentation: .fullScreen, onClose: { showRunLog = false }) {
+                    RunLogView(model: model)
+                        .preferredColorScheme(.dark)
+                }
+                .zIndex(1000)
+            }
         }
         .alert("自定义壁纸", isPresented: $showCustomWallpaper) {
             TextField("比如：傍晚的蓝色海面，极简", text: $customWallpaperPrompt)
@@ -126,6 +188,8 @@ struct SettingsPage: View {
         }
         .onAppear {
             mounts = MountStore.shared.mounts
+            fontCandidates = FontLoader.scanCandidates()
+            surfaceFontRestoreFailures()
         }
         .onChange(of: model.mountsVersion) { _ in
             mounts = MountStore.shared.mounts
@@ -414,15 +478,33 @@ struct SettingsPage: View {
         SettingsCard(title: "字体", icon: "textformat") {
             VStack(alignment: .leading, spacing: 0) {
                 SettingsRow(title: "消息正文", note: "只作用于聊天气泡和输入框") {
-                    Text(
-                        model.customFontName.isEmpty
-                            ? "系统字体"
-                            : FontLoader.displayName(for: model.customFontName)
-                    )
-                    .font(.system(size: 13))
-                    .foregroundColor(Theme.textSecondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(fontTitle)
+                            .font(.system(size: 13))
+                            .foregroundColor(needsFontReregister ? Theme.warning : Theme.textSecondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        if needsFontReregister {
+                            Text("重启后没注册上")
+                                .font(.system(size: 10))
+                                .foregroundColor(Theme.warning)
+                        }
+                    }
+                }
+
+                if !model.customFontName.isEmpty {
+                    SettingsDivider()
+                        .padding(.vertical, 10)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("预览")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(Theme.textTertiary)
+                        Text("DSH 消息预览 Aa 你好 1234567890")
+                            .font(Theme.messageFont(model.customFontName, size: 15))
+                            .foregroundColor(Theme.textPrimary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
 
                 SettingsDivider()
@@ -431,15 +513,21 @@ struct SettingsPage: View {
                     fontNote = nil
                     showFontImporter = true
                 } label: {
-                    SettingsNavRow(title: "导入字体文件", trailingDetail: "支持 .ttf 和 .otf")
+                    SettingsNavRow(
+                        title: "导入字体文件",
+                        detail: "支持 .ttf、.otf、.ttc、.otc",
+                        trailingDetail: fontBusy ? "处理中" : "文件 App"
+                    )
                 }
                 .buttonStyle(.plain)
+                .disabled(fontBusy)
 
                 SettingsDivider()
 
                 Button {
                     model.customFontName = ""
                     fontNote = "已恢复系统字体"
+                    fontNoteKind = .info
                 } label: {
                     SettingsNavRow(
                         title: "恢复系统字体",
@@ -447,37 +535,175 @@ struct SettingsPage: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(model.customFontName.isEmpty)
+                .disabled(model.customFontName.isEmpty || fontBusy)
+
+                SettingsDivider()
+
+                Button {
+                    fontCandidates = FontLoader.scanCandidates()
+                    showFontCandidates.toggle()
+                } label: {
+                    SettingsNavRow(
+                        title: showFontCandidates ? "收起本机字体" : "从本机文件夹选",
+                        detail: "扫「文件」App → 我的 iPad → DSH → workspace 里的字体，不依赖系统面板",
+                        trailingDetail: fontCandidates.isEmpty ? "没扫到" : "\(fontCandidates.count) 个"
+                    )
+                }
+                .buttonStyle(.plain)
+                .disabled(fontBusy)
+
+                if showFontCandidates {
+                    if fontCandidates.isEmpty {
+                        Text("没扫到字体文件。把 .ttf/.otf 放进「文件」App → 我的 iPad → DSH → workspace，再点上面那一行重新扫描。")
+                            .font(.system(size: 11))
+                            .foregroundColor(Theme.textTertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 8)
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(fontCandidates) { candidate in
+                                if candidate.id != fontCandidates.first?.id {
+                                    SettingsDivider()
+                                }
+                                Button {
+                                    importFont(at: candidate.url, inLibrary: candidate.inLibrary)
+                                } label: {
+                                    fontCandidateRow(candidate)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(fontBusy)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
+                }
 
                 if let note = fontNote {
                     Text(note)
                         .font(.system(size: 11))
-                        .foregroundColor(Theme.textTertiary)
+                        .foregroundColor(fontNoteColor)
                         .padding(.top, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
     }
 
+    private var fontTitle: String {
+        return model.customFontName.isEmpty
+            ? "系统字体"
+            : FontLoader.displayName(for: model.customFontName)
+    }
+
+    /// 名字存着，但当前进程里拿不到这个字体 —— 多半是冷启动那次注册失败了。
+    private var needsFontReregister: Bool {
+        return !model.customFontName.isEmpty && !FontLoader.isRegistered(model.customFontName)
+    }
+
+    private var fontNoteColor: Color {
+        switch fontNoteKind {
+        case .info:
+            return Theme.textTertiary
+        case .success:
+            return Theme.success
+        case .failure:
+            return Theme.warning
+        }
+    }
+
+    private func fontCandidateRow(_ candidate: FontCandidate) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: candidate.inLibrary ? "textformat" : "doc.text")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundColor(Theme.textTertiary)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(candidate.name)
+                    .font(.system(size: 13))
+                    .foregroundColor(Theme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("\(candidate.location) · \(candidate.fileName)")
+                    .font(.system(size: 10))
+                    .foregroundColor(Theme.textTertiary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            Text(candidate.inLibrary ? "重新注册" : "导入")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(Theme.accent)
+        }
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
+    }
+
     private func handleFontImport(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            do {
-                let name = try FontLoader.shared.importFont(from: url)
-                model.customFontName = name
-                fontNote = "已导入：\(FontLoader.displayName(for: name))"
-            } catch {
-                fontNote = "导入失败：\((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
+            guard let url = urls.first else {
+                fontNote = "选择器没有返回文件。再点一次「导入字体文件」，或改用下面的「从本机文件夹选」。"
+                fontNoteKind = .failure
+                return
             }
+            importFont(at: url, inLibrary: false)
         case .failure(let error):
             // 用户点「取消」时也会走 failure，别把它当成错误提示出来。
             if (error as NSError).code == NSUserCancelledError {
                 return
             }
-            fontNote = "导入失败：\(error.localizedDescription)"
+            fontNote = "没能打开这个文件：\(fontErrorText(error))。也可以改用下面的「从本机文件夹选」。"
+            fontNoteKind = .failure
         }
+    }
+
+    /// 导入放后台做：字体文件可能十几 MB，从 iCloud 拉还要等，别卡住设置页。
+    private func importFont(at url: URL, inLibrary: Bool) {
+        fontBusy = true
+        fontNote = "正在处理 \(url.lastPathComponent)…"
+        fontNoteKind = .info
+        DispatchQueue.global(qos: .userInitiated).async {
+            let outcome: Result<ImportedFont, Error>
+            if inLibrary {
+                outcome = Result { try FontLoader.shared.reRegister(url) }
+            } else {
+                outcome = Result { try FontLoader.shared.importFont(from: url) }
+            }
+            DispatchQueue.main.async {
+                fontBusy = false
+                switch outcome {
+                case .success(let font):
+                    model.customFontName = font.postScriptName
+                    fontNote = "已导入并应用：\(font.displayName)"
+                    fontNoteKind = .success
+                case .failure(let error):
+                    fontNote = "导入失败：\(fontErrorText(error))"
+                    fontNoteKind = .failure
+                }
+                fontCandidates = FontLoader.scanCandidates()
+            }
+        }
+    }
+
+    private func fontErrorText(_ error: Error) -> String {
+        if let localized = error as? LocalizedError,
+           let description = localized.errorDescription,
+           !description.isEmpty {
+            return description
+        }
+        let nsError = error as NSError
+        if nsError.localizedDescription.isEmpty {
+            return "未知错误（\(nsError.domain) \(nsError.code)）"
+        }
+        return "\(nsError.localizedDescription)（错误码 \(nsError.code)）"
+    }
+
+    private func surfaceFontRestoreFailures() {
+        let failures = FontLoader.restoreFailures
+        guard !failures.isEmpty, fontNote == nil else { return }
+        fontNote = "这些字体重启后没注册上：\(failures.joined(separator: "、"))。在「从本机文件夹选」里点对应字体就能重新注册。"
+        fontNoteKind = .failure
     }
 
     // MARK: 玻璃
@@ -493,6 +719,20 @@ struct SettingsPage: View {
                         settings.style = index == 1 ? "liquid" : "legacy"
                     }
                 }
+
+                SettingsDivider()
+                    .padding(.vertical, 12)
+
+                SettingsSliderRow(
+                    title: "弹窗模糊",
+                    valueText: model.sheetBlur <= 0 ? "关" : "\(Int(model.sheetBlur.rounded()))",
+                    value: Binding(
+                        get: { model.sheetBlur },
+                        set: { model.sheetBlur = $0 }
+                    ),
+                    range: 0...40,
+                    step: 1
+                )
 
                 SettingsDivider()
                     .padding(.vertical, 12)
@@ -722,7 +962,7 @@ struct SettingsPage: View {
 // MARK: - 液态玻璃设置
 
 struct GlassSettingsPage: View {
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
     @ObservedObject private var glass = GlassStore.shared
 
     var body: some View {
@@ -957,7 +1197,7 @@ private enum LiquidGlassPreviewTexture {
 
 struct SystemPromptPage: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var savedHint = false
     @State private var copiedHint = false
@@ -1154,7 +1394,7 @@ struct SystemPromptPage: View {
 
 struct ConnectionSettingsPage: View {
     @EnvironmentObject private var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     @State private var showKey = false
     @State private var savedHint = false
@@ -1320,7 +1560,7 @@ struct ConnectionSettingsPage: View {
 
 struct RunLogView: View {
     @ObservedObject var model: AppModel
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dshDismiss) private var dismiss
 
     var body: some View {
         NavigationView {
