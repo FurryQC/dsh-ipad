@@ -31,8 +31,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dsh.qc
         PRODUCT_NAME: DSH
         # Version name is chosen by the user for every delivery; build number matches it.
-        MARKETING_VERSION: "b49"
-        CURRENT_PROJECT_VERSION: "49"
+        MARKETING_VERSION: "b50"
+        CURRENT_PROJECT_VERSION: "50"
         TARGETED_DEVICE_FAMILY: "2"
         SWIFT_VERSION: "5.0"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
@@ -61,8 +61,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dsh.qc.broadcast
         PRODUCT_NAME: DSHBroadcast
-        MARKETING_VERSION: "b49"
-        CURRENT_PROJECT_VERSION: "49"
+        MARKETING_VERSION: "b50"
+        CURRENT_PROJECT_VERSION: "50"
         SWIFT_VERSION: "5.0"
         IPHONEOS_DEPLOYMENT_TARGET: "17.0"
         INFOPLIST_FILE: BroadcastExtension/Info.plist
