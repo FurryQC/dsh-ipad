@@ -1,9 +1,35 @@
 import Foundation
+import Security
+
+/// 配置是从哪一级拿到的。声明顺序就是回退顺序：钥匙串 → App Group → 内置默认。
+enum WatchConfigSource: String, Codable {
+    case keychain
+    case appgroup
+    case builtin
+
+    /// 诊断页上直接显示的名字。
+    var label: String {
+        switch self {
+        case .keychain: return "钥匙串"
+        case .appgroup: return "App Group"
+        case .builtin: return "内置默认"
+        }
+    }
+}
 
 /// 主 App 与屏幕广播扩展共用的配置。
 ///
-/// 两个进程唯一的交汇点是 App Group 容器（`group.com.dsh.qc`）：
-/// 主 App 把配置和 API key 写进去，扩展每次截帧前读出来。
+/// 从控制中心启动广播时主 App 不在前台（会被系统挂起），所以配置不能只靠 App 内的
+/// loopback 服务。两个进程按三级回退读同一份设置：
+///
+/// 1. 钥匙串：`kSecClassGenericPassword`，service `com.dsh.qc.watch`，account `config`，
+///    不设 `kSecAttrAccessGroup`（走两个 bundle 各自的默认组，重签时不用多注入 entitlement）；
+/// 2. App Group 容器里的 `watch-config.json`，以及共享 UserDefaults；
+/// 3. 扩展内置默认：base URL / model 与默认配置一致，不带头 key，`enabled` 视为 true
+///    —— 读不到配置不等于用户关掉了识别，只有显式读到 `enabled=false` 才停。
+///
+/// 扩展会把这次用的是哪一级、每一级为什么没读成，写回钥匙串 account `diagnostics`
+/// （App Group 里再镜像一份），主 App 的诊断页读 `diagnostics` 就能直接摊开。
 enum WatchShared {
     /// 必须与两个 target 的 entitlement、以及用户重签时填的 App Group 完全一致。
     static let suiteName = "group.com.dsh.qc"
@@ -12,13 +38,22 @@ enum WatchShared {
     static let lastResultAtKey = "watch.lastResultAt"
     static let extensionBundleID = "com.dsh.qc.broadcast"
 
-    /// 主 App 把配置挂在 loopback 上给扩展取用，绕开 App Group entitlement。
+    /// 主 App 把配置挂在 loopback 上，扩展缺 API key 时还能问一次，绕开 entitlement。
     static let loopbackPort: UInt16 = 56290
+
+    /// 配置通道的钥匙串 service（与 App 存 API key 用的 `com.dsh.ipad` 分开）。
+    static let keychainService = "com.dsh.qc.watch"
+    /// 配置本体。
+    static let keychainConfigAccount = "config"
+    /// 扩展写回、主 App 读出的「配置来源」诊断。
+    static let keychainDiagnosticsAccount = "diagnostics"
+    /// App Group 里镜像的同一份诊断：钥匙串读不到时主 App 还能看到。
+    static let channelDiagnosticsKey = "watch.channelDiagnostics"
 
     static var defaults: UserDefaults { UserDefaults(suiteName: suiteName) ?? .standard }
 
     struct Config: Codable {
-        /// 主 App 保存时把钥匙串里的 key 复制一份过来 —— 扩展读不到钥匙串。
+        /// 主 App 保存时把 App 里的 API key 复制一份进来：配置本身也进钥匙串，App Group 是第二级。
         var apiKey = ""
         var baseURL = "https://api.deepseek.com/anthropic"
         var model = "deepseek-flash"
@@ -31,6 +66,17 @@ enum WatchShared {
         var notify = true
     }
 
+    /// 读不到任何共享配置时用的内置默认。
+    ///
+    /// `enabled` 必须是 true：配置读不到只是通道断了，不代表用户关掉了识别。
+    static var builtinConfig: Config {
+        var config = Config()
+        config.enabled = true
+        return config
+    }
+
+    /// 主 App 编辑页用的副本：只看 App Group（没保存过就是全新的默认值）。
+    /// 运行时要的是三级回退，用 `resolveConfig()`。
     static func load() -> Config {
         guard let data = defaults.data(forKey: configKey),
               let config = try? JSONDecoder().decode(Config.self, from: data) else {
@@ -39,13 +85,20 @@ enum WatchShared {
         return config
     }
 
-    static func save(_ config: Config) {
-        guard let data = try? JSONEncoder().encode(config) else { return }
+    /// 主 App 保存配置：钥匙串、App Group（偏好项 + 文件）一起写；内存那一份由调用方更新
+    /// （画界面用的 `@State` 和 loopback 服务里的 payload）。
+    ///
+    /// - Returns: 钥匙串和共享文件是否都写成功。任一路失败都还能靠另一路读到，返回值只进诊断。
+    @discardableResult
+    static func save(_ config: Config) -> Bool {
+        let keychainOK = WatchKeychain.saveConfig(config)
+        guard let data = try? JSONEncoder().encode(config) else { return keychainOK }
         defaults.set(data, forKey: configKey)
         // 同一个配置再写一份普通文件：跨进程的 UserDefaults 偶尔不可靠（重签后 App Group
         // 只给了一边时，写进偏好项的其实还落在各自的本地区，扩展读到的永远是空的）。
         // 文件走容器路径，成不成一眼能看出来，扩展优先读它。
-        _ = saveToFile(config)
+        let fileOK = saveToFile(config)
+        return keychainOK && fileOK
     }
 
     /// 共享容器里的配置文件（比 UserDefaults 更直白的跨进程通道）。
@@ -65,34 +118,138 @@ enum WatchShared {
         }
     }
 
-    /// 读配置并说明来源，便于把「到底是哪一步断了」直接摆给用户看。
+    /// 读 App Group 里那份配置：文件优先，偏好项兜底。
     ///
-    /// - Returns: config 实际配置；source 取值为 `file` / `defaults` / `none`；
-    ///   detail 是人类可读的一句说明（含路径、字节数、解码错误）。
-    static func loadConfigDetailed() -> (config: Config, source: String, detail: String) {
+    /// - Returns: config 读到的配置，没有或解不出来时是 nil；
+    ///   source 取 `file` / `defaults` / `none`；detail 是人类可读的一句说明（含路径、字节数、解码错误）。
+    static func loadAppGroupConfig() -> (config: Config?, source: String, detail: String) {
         let filePath = configFileURL?.path ?? "nil"
+        var fileNote = "共享容器里没有配置文件（路径=\(filePath)）"
         if let url = configFileURL, let data = try? Data(contentsOf: url) {
             do {
                 let config = try JSONDecoder().decode(Config.self, from: data)
                 return (config, "file", "配置文件=\(filePath)（\(data.count) 字节，enabled=\(config.enabled)）")
             } catch {
                 // 文件在但读不动：继续试偏好项，并把错误带出去。
-                let fallback = legacyLoad()
-                return (fallback, "defaults", "配置文件解码失败（\(error.localizedDescription)），改用偏好项；路径=\(filePath)")
+                fileNote = "配置文件解码失败（\(error.localizedDescription)，路径=\(filePath)）"
             }
         }
-        let fallback = legacyLoad()
-        let hasKey = defaults.data(forKey: configKey) != nil
-        return (fallback, hasKey ? "defaults" : "none",
-                "共享容器里没有配置文件（路径=\(filePath)），偏好项\(hasKey ? "有" : "也没有")数据；enabled=\(fallback.enabled)")
-    }
-
-    private static func legacyLoad() -> Config {
         guard let data = defaults.data(forKey: configKey),
               let config = try? JSONDecoder().decode(Config.self, from: data) else {
-            return Config()
+            return (nil, "none", "\(fileNote)；偏好项也没有数据")
         }
-        return config
+        return (config, "defaults", "\(fileNote)；改用偏好项（enabled=\(config.enabled)）")
+    }
+
+    /// 读配置并说明来源，便于把「到底是哪一步断了」直接摆给用户看。
+    ///
+    /// - Returns: config 实际配置（App Group 里没有时是默认值，`enabled=false`）；
+    ///   source 取值为 `file` / `defaults` / `none`；detail 是人类可读的一句说明。
+    static func loadConfigDetailed() -> (config: Config, source: String, detail: String) {
+        let readback = loadAppGroupConfig()
+        if let config = readback.config { return (config, readback.source, readback.detail) }
+        return (Config(), "none", readback.detail)
+    }
+
+    // MARK: - 三级回退（配置通道）
+
+    /// 一次配置解析的结果：拿到的配置、它是从哪一级来的、每一级为什么没成。
+    struct Resolution {
+        var config: Config
+        var source: WatchConfigSource
+        var detail: String
+        var keychainError: String = ""
+        var appGroupError: String = ""
+    }
+
+    /// 按钥匙串 → App Group → 内置默认 的顺序取配置。
+    ///
+    /// 全程只读本地存储、不发网络请求，主 App 被挂起也照样能返回（旧实现是在这里重试
+    /// loopback 12 次，App 不在前台时把广播启动拖住十几秒，最后报「第 12 次请求没拿到配置」）。
+    static func resolveConfig() -> Resolution {
+        let fromKeychain = WatchKeychain.loadConfig()
+        if let config = fromKeychain.config {
+            let keyNote = config.apiKey.isEmpty ? "为空" : "已读到"
+            return Resolution(config: config, source: .keychain,
+                              detail: "钥匙串 service=\(keychainService) account=\(keychainConfigAccount)（enabled=\(config.enabled)，apiKey \(keyNote)）")
+        }
+        let fromGroup = loadAppGroupConfig()
+        if let config = fromGroup.config {
+            return Resolution(config: config, source: .appgroup, detail: fromGroup.detail,
+                              keychainError: fromKeychain.detail, appGroupError: "")
+        }
+        let builtin = builtinConfig
+        return Resolution(config: builtin, source: .builtin,
+                          detail: "回退到内置默认（baseURL=\(builtin.baseURL)，model=\(builtin.model)，apiKey 为空，enabled 视为 true）",
+                          keychainError: fromKeychain.detail, appGroupError: fromGroup.detail)
+    }
+
+    /// 扩展写回、主 App 读出的「配置通道」诊断。
+    struct ChannelDiagnostics: Codable {
+        var source: WatchConfigSource = .builtin
+        var detail = ""
+        /// 写入时间的 Unix 秒。
+        var at: Double = 0
+        /// 钥匙串那一级为什么没成。
+        var keychainError = ""
+        /// App Group 那一级为什么没成。
+        var appGroupError = ""
+        /// 最终用的配置里 enabled 是什么。
+        var enabled = false
+    }
+
+    /// 把这次解析的结果写回共享存储。
+    ///
+    /// 钥匙串 account `diagnostics` 是主通道（不依赖 App Group）；App Group 里再镜像一份，
+    /// 钥匙串两个进程默认组不同读不到时，主 App 还能从共享容器里看到。
+    ///
+    /// - Returns: 这次写下去的记录，方便调用方直接拿来源名发通知。
+    @discardableResult
+    static func recordChannelDiagnostics(_ resolution: Resolution) -> ChannelDiagnostics {
+        let record = ChannelDiagnostics(source: resolution.source,
+                                        detail: resolution.detail,
+                                        at: Date().timeIntervalSince1970,
+                                        keychainError: resolution.keychainError,
+                                        appGroupError: resolution.appGroupError,
+                                        enabled: resolution.config.enabled)
+        if let data = try? JSONEncoder().encode(record) {
+            WatchKeychain.save(data, account: keychainDiagnosticsAccount)
+            if groupAvailable { defaults.set(data, forKey: channelDiagnosticsKey) }
+        }
+        return record
+    }
+
+    /// 主 App 读扩展写回的配置来源诊断：钥匙串和 App Group 镜像都看一遍，取写入较新的那份。
+    static func readChannelDiagnostics() -> ChannelDiagnostics? {
+        var candidates: [ChannelDiagnostics] = []
+        if let data = WatchKeychain.load(account: keychainDiagnosticsAccount).data,
+           let record = try? JSONDecoder().decode(ChannelDiagnostics.self, from: data) {
+            candidates.append(record)
+        }
+        if let data = defaults.data(forKey: channelDiagnosticsKey),
+           let record = try? JSONDecoder().decode(ChannelDiagnostics.self, from: data) {
+            candidates.append(record)
+        }
+        return candidates.max { $0.at < $1.at }
+    }
+
+    /// 诊断页直接用的一段话：这次广播的配置从哪一级来、每一级为什么没读成。
+    static var diagnostics: String {
+        guard let record = readChannelDiagnostics() else {
+            return "没读到扩展写回的配置来源（钥匙串和 App Group 都没有记录：要么还没从广播控制条启动过，要么这次启动没写进共享存储）"
+        }
+        var parts = ["来源：\(record.source.label)"]
+        if record.at > 0 {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "zh_CN")
+            formatter.dateFormat = "HH:mm:ss"
+            parts.append("写回于 \(formatter.string(from: Date(timeIntervalSince1970: record.at)))")
+        }
+        parts.append(record.enabled ? "enabled=true" : "enabled=false")
+        if !record.keychainError.isEmpty { parts.append("钥匙串：\(record.keychainError)") }
+        if !record.appGroupError.isEmpty { parts.append("App Group：\(record.appGroupError)") }
+        if !record.detail.isEmpty { parts.append(record.detail) }
+        return parts.joined(separator: " · ")
     }
 
     static func recordResult(_ text: String) {
@@ -218,6 +375,71 @@ enum WatchShared {
         for name in ["latest.jpg", "latest.stamp"] {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
         }
+    }
+}
+
+/// 配置通道的钥匙串读写。
+///
+/// 不设 `kSecAttrAccessGroup`，走系统按 bundle id 给的默认组：重签时不用额外注入
+/// `keychain-access-groups`。代价是两个 bundle 的默认组不同，跨进程不一定读得到 ——
+/// 读不到由三级回退接住，OSStatus 会原样写进诊断，便于确认是哪一种失败。
+enum WatchKeychain {
+    private static func baseQuery(account: String) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: WatchShared.keychainService,
+            kSecAttrAccount as String: account,
+        ]
+    }
+
+    /// 读一项。
+    ///
+    /// - Returns: data 读到就是数据，没读到是 nil；detail 说明 OSStatus（-25300 是这一项不存在）。
+    static func load(account: String) -> (data: Data?, detail: String) {
+        var query = baseQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess else {
+            let name = status == errSecItemNotFound ? " itemNotFound" : ""
+            return (nil, "OSStatus=\(status)\(name)")
+        }
+        guard let data = item as? Data else {
+            return (nil, "OSStatus=0 但返回的不是 Data")
+        }
+        return (data, "ok（\(data.count) 字节）")
+    }
+
+    @discardableResult
+    static func save(_ data: Data, account: String) -> Bool {
+        SecItemDelete(baseQuery(account: account) as CFDictionary)
+        var add = baseQuery(account: account)
+        add[kSecValueData as String] = data
+        // 广播常常在锁屏/切后台时被拉起，AfterFirstUnlock 是扩展还能读到的档位。
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func remove(account: String) {
+        SecItemDelete(baseQuery(account: account) as CFDictionary)
+    }
+
+    /// 读配置那一项再解码。
+    static func loadConfig() -> (config: WatchShared.Config?, detail: String) {
+        let read = load(account: WatchShared.keychainConfigAccount)
+        guard let data = read.data else { return (nil, read.detail) }
+        do {
+            return (try JSONDecoder().decode(WatchShared.Config.self, from: data), "ok")
+        } catch {
+            return (nil, "钥匙串里的配置解不出来（\(error.localizedDescription)，\(data.count) 字节）")
+        }
+    }
+
+    @discardableResult
+    static func saveConfig(_ config: WatchShared.Config) -> Bool {
+        guard let data = try? JSONEncoder().encode(config) else { return false }
+        return save(data, account: WatchShared.keychainConfigAccount)
     }
 }
 
