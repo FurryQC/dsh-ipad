@@ -111,24 +111,11 @@ struct LaunchSplashView: View {
                     .fill(Theme.surfaceStrong.opacity(0.92))
                 Circle()
                     .strokeBorder(Theme.stroke, lineWidth: 1)
-                VStack(spacing: 7) {
-                    SplashWave()
-                        .stroke(
-                            LinearGradient(
-                                colors: [Theme.accent.opacity(0.95), Color.white.opacity(0.85)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            style: StrokeStyle(lineWidth: 2.6, lineCap: .round)
-                        )
-                        .frame(width: 46, height: 14)
-                    SplashWave()
-                        .stroke(
-                            Theme.accent.opacity(0.42),
-                            style: StrokeStyle(lineWidth: 2.2, lineCap: .round)
-                        )
-                        .frame(width: 32, height: 12)
-                }
+                Image("Whale")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 84, height: 84)
+                    .clipShape(Circle())
             }
             .frame(width: 112, height: 112)
             .scaleEffect(0.86 + emblemIn * 0.14)
