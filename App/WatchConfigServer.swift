@@ -1,11 +1,12 @@
 import Foundation
 import Network
 
-/// 主 App 侧的 loopback 配置服务。
+/// 主 App 侧的 loopback 配置服务 —— 前台时的补充通道。
 ///
-/// 广播扩展跑在独立进程里，读不到主 App 的沙盒；如果重签时 App Group 没注入到
-/// 扩展的 entitlement，共享容器和共享 UserDefaults 在扩展里都是 nil。这条路绕开
-/// entitlement：主 App 在前台时把配置挂在一个 127.0.0.1 端口上，扩展启动时过来取。
+/// 配置的主通道已经改成 Keychain → App Group → 扩展内置默认三级回退（见 `WatchShared`），
+/// 从控制中心启动、主 App 被挂起时不再依赖这条服务。它还留着的原因是：扩展本地配置
+/// 缺 API key 时，可以在主 App 恰好在前台的情况下到这里补一次（只是一次性探针，
+/// 见 `WatchConfigClient.fetchOnce`），不用等用户回 App 重开。
 /// 只绑定 loopback，不监听外部地址，也不需要本地网络权限。
 final class WatchConfigServer {
 
@@ -41,6 +42,22 @@ final class WatchConfigServer {
                 self.listener = nil
             }
         }
+    }
+
+    /// 用三级回退解析出来的当前配置启动服务：保存配置后、回到前台时各调一次都安全
+    /// （已经在跑就只换内容，不重开端口）。
+    ///
+    /// - Returns: 这次解析到的配置，调用方可以直接拿去做别的（画界面、写诊断）。
+    @discardableResult
+    func serveSaved() -> WatchShared.Config {
+        let resolution = WatchShared.resolveConfig()
+        serve(resolution.config)
+        return resolution.config
+    }
+
+    /// 服务当前是否在监听（诊断页用）。只在主线程读，别在本对象的 queue 上调。
+    var isServing: Bool {
+        queue.sync { listener != nil }
     }
 
     func stop() {
