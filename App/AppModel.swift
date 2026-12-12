@@ -109,6 +109,18 @@ final class AppModel: ObservableObject {
     @Published var availableModels: [ModelOption] = []
     @Published var isFetchingModels = false
 
+    /// 记忆注入开关（设置页「记忆」里可以关）。关掉后系统提示词不拼记忆摘要。
+    @Published var memoryInjectionEnabled: Bool {
+        didSet { UserDefaults.standard.set(memoryInjectionEnabled, forKey: Keys.memoryInjection) }
+    }
+
+    /// 当前页面。AI 通过 app_page 切页时更新，ViewsRoot 监听通知真正跳转。
+    @Published var currentPage: AppPage = .chat
+    /// 视图层收到这个通知后自己打开对应整页（AI 操控和设置页共用）。
+    static let pageRequestNotification = Notification.Name("DSHPageRequest")
+    /// 正在提炼记忆的会话，避免同一轮结束后重复发请求。
+    private var extractingMemories: Set<UUID> = []
+
     private var pendingPrompt: String?
     private var runTask: Task<Void, Never>?
     /// 等用户回答 `ask_user` 的 continuation；回答或停止运行时恢复。
@@ -138,6 +150,7 @@ final class AppModel: ObservableObject {
         static let accentName = "dsh.accentName"
         static let customFontName = "dsh.customFontName"
         static let sheetBlur = "dsh.sheetBlur"
+        static let memoryInjection = "dsh.memory.injection"
     }
 
     // MARK: - 生命周期
@@ -168,6 +181,11 @@ final class AppModel: ObservableObject {
         loadSessions()
         totalTokens = defaults.integer(forKey: Keys.totalTokens)
         systemPromptOverride = UserDefaults.standard.string(forKey: AppModel.systemPromptKey) ?? ""
+        memoryInjectionEnabled = defaults.object(forKey: Keys.memoryInjection) as? Bool ?? true
+        MemoryStore.shared.load()
+        installAppControl()
+        CompanionService.shared.bootstrap()
+        Task { await CompanionService.shared.refreshPendingCount() }
         installWatchBridge()
         NotificationCenter.default.addObserver(forName: Tools.configChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.reloadConfig() }
@@ -195,6 +213,9 @@ final class AppModel: ObservableObject {
         }
         customFontName = defaults.string(forKey: Keys.customFontName) ?? ""
         systemPromptOverride = defaults.string(forKey: AppModel.systemPromptKey) ?? ""
+        if let memory = defaults.object(forKey: Keys.memoryInjection) as? Bool {
+            memoryInjectionEnabled = memory
+        }
     }
 
     /// 系统选择器回来之后统一在这里落地：文件夹走授权，文件走附件。
@@ -327,6 +348,8 @@ final class AppModel: ObservableObject {
     func select(_ id: UUID) {
         guard !isRunning else { return }
         currentSessionID = id
+        // 用户在看哪条会话也算活跃：伴聊据此推迟到真正没人说话时再发。
+        CompanionService.shared.noteUserActivity()
     }
 
     func deleteSession(_ id: UUID) {
@@ -507,6 +530,7 @@ final class AppModel: ObservableObject {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let modeName = currentSession?.mode == .work ? "work" : "chat"
         runLog("send: text=\(text.prefix(30)) mode=\(modeName)")
+        CompanionService.shared.noteUserActivity(recent: text)
         let attachments = pendingAttachments
         // 运行中不取消任务、也不新开 runLoop：只把这句话塞进当前这一轮的下一轮请求。
         if isRunning, runTask != nil {
@@ -823,6 +847,7 @@ final class AppModel: ObservableObject {
         save()
         autoTitleIfNeeded(sessionID: sessionID)
         applyGeneratedWallpaperIfNeeded(sessionID: sessionID)
+        extractMemoriesIfNeeded(sessionID: sessionID)
     }
 
     /// 只有「连接被中途掐断」这类错误值得重试；参数错、鉴权错、服务端 4xx
@@ -1073,6 +1098,9 @@ final class AppModel: ObservableObject {
                 return "错误：" + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
             }
         }
+        if AppControlTool(rawValue: name) != nil {
+            return AppControl.shared.execute(name: name, arguments: arguments)
+        }
         if name == "ask_user" {
             var dict: [String: Any] = [:]
             if let data = arguments.data(using: .utf8),
@@ -1116,17 +1144,20 @@ final class AppModel: ObservableObject {
     }
 
     private func wireTools(sessionID: UUID) -> [[String: Any]] {
-        // 对话模式默认只留反问工具；用户打开「联网」后再加联网相关的几个。
+        // 对话模式也拿全部本地工具；只有联网类（web_search / web_fetch / 浏览器）受「联网」开关控制。
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode == .chat
         if isChat {
-            var specs = Tools.specs.filter { $0.function.name == "ask_user" }
-            guard chatWebEnabled else { return specs.map { toolPayload($0) } }
+            let localSpecs = (Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs)
+                .filter { $0.function.name != "web_search" && $0.function.name != "web_fetch" }
+            guard chatWebEnabled else { return localSpecs.map { toolPayload($0) } }
+            var specs = localSpecs
             specs += BuiltinTools.specs.filter { $0.function.name == "web_search" }
             specs += Tools.specs.filter { $0.function.name == "web_fetch" }
             return specs.map { toolPayload($0) } + browserToolPayloads()
         }
         let specs = Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs
-        return specs.map { toolPayload($0) } + browserToolPayloads()
+        // App 操控工具只在工作模式暴露：聊天里让它自己翻页改设置太容易越界。
+        return specs.map { toolPayload($0) } + browserToolPayloads() + AppControlTool.definitionsJSON()
     }
 
     /// 一条 ToolSpec 转成 Messages API 的 tools 数组元素。
@@ -1312,7 +1343,15 @@ final class AppModel: ObservableObject {
         let isChat = sessions.first(where: { $0.id == sessionID })?.mode == .chat
         // 桌面端原文里模型名是插件插值；这里用用户当前选的模型名替换同一个占位符。
         let persona = DSHPrompt.desktop.replacingOccurrences(of: "{{model}}", with: model)
-        return persona + "\n\n"
+        var prompt = persona + "\n\n"
+        // 记忆摘要只追加在桌面人格之后、iPad 附录之前；开关关掉时整段不出现。
+        if memoryInjectionEnabled {
+            let memory = MemoryStore.shared.promptContext(sessionID: sessionID.uuidString)
+            if !memory.isEmpty {
+                prompt += memory + "\n\n"
+            }
+        }
+        return prompt
             + DSHPrompt.ipadAppendix(toolNames: activeToolNames(isChat: isChat), mode: isChat ? "chat" : "work")
     }
 
@@ -1631,7 +1670,209 @@ final class AppModel: ObservableObject {
     }
 }
 
-/// 把 SwiftUI 的 ScenePhase 隔在这里，AppModel 不需要 import SwiftUI。
+// MARK: - AI 操控接线
+
+extension AppModel {
+    /// 把 App 的真实动作注册给 AppControl；没实现的格子留空，工具会明确报「还没接上」。
+    func installAppControl() {
+        AppControl.shared.handlers = AppActionHandlers(
+            switchPage: { [weak self] page in
+                self?.openAppPage(page)
+            },
+            newSession: { [weak self] in
+                self?.newSession()
+            },
+            renameSession: { [weak self] name in
+                guard let self = self else { return }
+                self.renameSession(self.currentSessionID, title: name)
+            },
+            renameSessionByID: { [weak self] id, name in
+                guard let self = self, let uuid = UUID(uuidString: id) else { return }
+                self.renameSession(uuid, title: name)
+            },
+            deleteSession: { [weak self] id in
+                guard let self = self, let uuid = UUID(uuidString: id) else { return }
+                self.deleteSession(uuid)
+            },
+            setSetting: { [weak self] key, value in
+                self?.applyAISetting(key: key, value: value) ?? false
+            },
+            getSetting: { [weak self] key in
+                self?.aiSettingValue(key: key)
+            },
+            openMusic: { [weak self] in
+                self?.openAppPage(.music)
+            },
+            playMusic: { query in
+                Task { @MainActor in
+                    let tracks = await MusicService.shared.search(query)
+                    if let first = tracks.first {
+                        await MusicService.shared.play(first)
+                    }
+                }
+            },
+            pauseMusic: {
+                MusicService.shared.pause()
+            },
+            currentMusic: {
+                guard let track = MusicService.shared.current else { return "" }
+                return track.title + (track.artist.isEmpty ? "" : " - " + track.artist)
+            },
+            openDirector: { [weak self] in
+                self?.openAppPage(.director)
+            },
+            startRolePlay: { [weak self] world in
+                guard let self = self else { return }
+                let group = RolePlayStore.shared.startGroup(directorSessionID: self.currentSessionID, world: world)
+                RolePlayStore.shared.activate(groupID: group.id)
+                self.openAppPage(.director)
+            },
+            remember: { text in
+                MemoryStore.shared.add(text, scope: .global)
+            },
+            recall: {
+                MemoryStore.shared.items.map(\.text)
+            },
+            forget: { text in
+                guard let item = MemoryStore.shared.items.first(where: { $0.text == text }) else { return false }
+                MemoryStore.shared.remove(id: item.id)
+                return true
+            },
+            sendNotification: { title, body in
+                let content = UNMutableNotificationContent()
+                content.title = title
+                content.body = body
+                UNUserNotificationCenter.current().add(
+                    UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+                )
+            },
+            appState: { [weak self] in
+                guard let self = self else { return [:] }
+                let session = self.currentSession
+                return [
+                    "currentPage": self.currentPage.rawValue,
+                    "sessionCount": String(self.sessions.count),
+                    "currentSession": session?.title ?? "",
+                    "currentSessionItems": String(session?.items.count ?? 0),
+                    "mode": session?.mode == .chat ? "chat" : "work",
+                    "model": self.model,
+                    "isRunning": self.isRunning ? "1" : "0",
+                    "searchEnabled": self.chatWebEnabled ? "1" : "0",
+                    "memoryCount": String(MemoryStore.shared.items.count),
+                    "currentMusic": MusicService.shared.current?.title ?? ""
+                ]
+            }
+        )
+    }
+
+    /// AI 切页统一入口：更新状态并广播，界面自己决定是换 tab 还是弹面板。
+    func openAppPage(_ page: AppPage) {
+        currentPage = page
+        NotificationCenter.default.post(
+            name: AppModel.pageRequestNotification,
+            object: nil,
+            userInfo: ["page": page.rawValue]
+        )
+    }
+
+    /// app_settings 支持的键；不认识的键返回 false，让模型看到「没接上」而不是假装成功。
+    private func applyAISetting(key: String, value: String) -> Bool {
+        switch key {
+        case "model":
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            model = trimmed
+            return true
+        case "reasoning":
+            reasoningEffort = value
+            return true
+        case "maxRounds":
+            guard let rounds = Int(value), rounds > 0 else { return false }
+            maxRounds = rounds
+            return true
+        case "search", "chatWeb":
+            guard let on = boolValue(value) else { return false }
+            chatWebEnabled = on
+            return true
+        case "memory":
+            guard let on = boolValue(value) else { return false }
+            memoryInjectionEnabled = on
+            UserDefaults.standard.set(on, forKey: Keys.memoryInjection)
+            return true
+        case "cardOpacity":
+            guard let number = Double(value), (0...1).contains(number) else { return false }
+            cardOpacity = number
+            return true
+        case "sheetBlur":
+            guard let number = Double(value) else { return false }
+            sheetBlur = number
+            return true
+        case "accent":
+            guard Theme.accentOptions.contains(where: { $0.id == value }) else { return false }
+            accentName = value
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func aiSettingValue(key: String) -> String? {
+        switch key {
+        case "model": return model
+        case "reasoning": return reasoningEffort
+        case "maxRounds": return String(maxRounds)
+        case "search", "chatWeb": return chatWebEnabled ? "on" : "off"
+        case "memory": return memoryInjectionEnabled ? "on" : "off"
+        case "cardOpacity": return String(cardOpacity)
+        case "sheetBlur": return String(sheetBlur)
+        case "accent": return accentName
+        default: return nil
+        }
+    }
+
+    private func boolValue(_ value: String) -> Bool? {
+        switch value.lowercased() {
+        case "on", "true", "1", "开", "打开": return true
+        case "off", "false", "0", "关", "关闭": return false
+        default: return nil
+        }
+    }
+}
+
+
+// MARK: - 每轮结束提炼记忆
+
+extension AppModel {
+    /// 一轮跑完后让模型从最近的转写稿里挑值得长期记住的事实。
+    /// 开关关着、key 没配、提炼失败或结果为空都静默跳过——记忆是锦上添花，不阻塞聊天。
+    func extractMemoriesIfNeeded(sessionID: UUID) {
+        guard memoryInjectionEnabled else { return }
+        guard !extractingMemories.contains(sessionID) else { return }
+        guard let session = sessions.first(where: { $0.id == sessionID }) else { return }
+        let transcript = MemoryExtractor.extractMessages(from: session.items).joined(separator: "\n")
+        guard !transcript.isEmpty else { return }
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return }
+        extractingMemories.insert(sessionID)
+        let request = MemoryExtractor.makeRequest(base: baseURL, apiKey: key, model: model, transcript: transcript)
+        Task { @MainActor in
+            defer { self.extractingMemories.remove(sessionID) }
+            do {
+                let (data, _) = try await URLSession.shared.data(for: request)
+                let facts = MemoryExtractor.parse(data)
+                for fact in facts {
+                    _ = MemoryStore.shared.add(fact, scope: .global)
+                }
+                if !facts.isEmpty {
+                    self.runLog("记忆提炼: 新增 \(facts.count) 条")
+                }
+            } catch {
+                self.runLog("记忆提炼失败: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
 enum ScenePhaseValue {
     case active
     case inactive
