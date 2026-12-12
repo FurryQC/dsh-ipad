@@ -11,8 +11,13 @@ struct SettingsPage: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dshDismiss) private var dismiss
     @ObservedObject private var glass = GlassStore.shared
+    @ObservedObject private var memory = MemoryStore.shared
+    @ObservedObject private var companion = CompanionService.shared
 
     @State private var showConnection = false
+    @State private var showMemory = false
+    @State private var showMusic = false
+    @State private var showDirector = false
     @State private var showGlassPage = false
     @State private var showPromptPage = false
     @State private var showWallpaper = false
@@ -59,6 +64,7 @@ struct SettingsPage: View {
                         }
                         fileCard
                         agentCard
+                        featureCard
                         diagnosticCard
                         extensionCard
                         aboutCard
@@ -119,21 +125,27 @@ struct SettingsPage: View {
                 .preferredColorScheme(.dark)
                 .environment(\.dshDismiss, { showImport = false })
         }
-        .fullScreenCover(isPresented: $showCodeRunner) {
-            CodeRunnerView()
-                .environmentObject(model)
-                .preferredColorScheme(.dark)
-                .environment(\.dshDismiss, { showCodeRunner = false })
-        }
-        .fullScreenCover(isPresented: $showAgentTeam) {
-            AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
-                .preferredColorScheme(.dark)
-                .environment(\.dshDismiss, { showAgentTeam = false })
-        }
         .fullScreenCover(isPresented: $showRunLog) {
             RunLogView(model: model)
                 .preferredColorScheme(.dark)
                 .environment(\.dshDismiss, { showRunLog = false })
+        }
+        .fullScreenCover(isPresented: $showMemory) {
+            MemoryView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showMemory = false })
+        }
+        .fullScreenCover(isPresented: $showMusic) {
+            MusicView()
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showMusic = false })
+        }
+        .fullScreenCover(isPresented: $showDirector) {
+            DirectorView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showDirector = false })
         }
         .alert("自定义壁纸", isPresented: $showCustomWallpaper) {
             TextField("比如：傍晚的蓝色海面，极简", text: $customWallpaperPrompt)
@@ -832,22 +844,75 @@ struct SettingsPage: View {
                     SettingsNavRow(title: "导入对话", detail: "DeepSeek 导出包 zip")
                 }
                 .buttonStyle(.plain)
+            }
+        }
+    }
+
+    // MARK: 记忆与伴聊
+
+    private var featureCard: some View {
+        SettingsCard(title: "记忆与伴聊", icon: "brain.head.profile") {
+            VStack(spacing: 0) {
+                SettingsToggleRow(
+                    title: "记忆注入",
+                    note: "关掉后系统提示词里不再带记忆；已有记忆不会被删。",
+                    isOn: Binding(
+                        get: { model.memoryInjectionEnabled },
+                        set: { model.memoryInjectionEnabled = $0 }
+                    )
+                )
 
                 SettingsDivider()
 
                 Button {
-                    showCodeRunner = true
+                    showMemory = true
                 } label: {
-                    SettingsNavRow(title: "运行代码", detail: "JS / HTML")
+                    SettingsNavRow(
+                        title: "记忆",
+                        detail: "查看、停用或删除长期记忆",
+                        trailingDetail: "\(memory.items.count) 条"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                SettingsToggleRow(
+                    title: "伴聊",
+                    note: "到点由 App 主动发来一句；生成失败或为空就跳过，不会发模板文字。",
+                    isOn: Binding(
+                        get: { companion.enabled },
+                        set: { companion.setEnabled($0) }
+                    )
+                )
+
+                if companion.pendingCount > 0 {
+                    Text("待发 \(companion.pendingCount) 条，到点以系统通知弹出。")
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textTertiary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+                }
+
+                SettingsDivider()
+
+                Button {
+                    showMusic = true
+                } label: {
+                    SettingsNavRow(
+                        title: "音乐",
+                        detail: "搜本地音乐并播放，不接在线解析",
+                        trailingDetail: MusicService.shared.current?.title
+                    )
                 }
                 .buttonStyle(.plain)
 
                 SettingsDivider()
 
                 Button {
-                    showAgentTeam = true
+                    showDirector = true
                 } label: {
-                    SettingsNavRow(title: "智能体团队", detail: "并行子任务汇总")
+                    SettingsNavRow(title: "导演", detail: "角色扮演与 AI 导演")
                 }
                 .buttonStyle(.plain)
             }
