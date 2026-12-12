@@ -464,7 +464,7 @@ final class CompanionService: ObservableObject {
         }
 
         let delivered = await center.deliveredNotifications()
-        let deliveredIDs = delivered.map(\.identifier).filter { $0.hasPrefix(Self.identifierPrefix) }
+        let deliveredIDs = delivered.map(\.request.identifier).filter { $0.hasPrefix(Self.identifierPrefix) }
         if !deliveredIDs.isEmpty {
             center.removeDeliveredNotifications(withIdentifiers: deliveredIDs)
         }
