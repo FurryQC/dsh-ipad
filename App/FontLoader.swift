@@ -480,7 +480,7 @@ final class FontLoader {
     private func inspectFontFile(at url: URL) throws -> FontFileFacts {
         let fileName = FontLoader.prettyFileName(url.lastPathComponent)
         guard let provider = CGDataProvider(url: url as CFURL),
-              let rawData = CGDataProviderCopyData(provider) else {
+              let rawData = provider.data else {
             throw FontLoaderError.unreadable(fileName + " 读不出字节：文件可能还在 iCloud 里没下载完，或者已经被移动。")
         }
         let data = rawData as Data
