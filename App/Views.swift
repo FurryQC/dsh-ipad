@@ -7,11 +7,14 @@ import PhotosUI
 /// 壁纸铺在最底层；左侧会话栏、右侧对话区都是悬浮卡片，四周离屏幕边缘有距离。
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var popupCenter: PopupCenter
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var wallpaper = WallpaperStore.shared
     @State private var showSidebar = true
     @State private var showSplash = true
     @State private var showLaunchNotice = false
+    /// AI 操控请求打开的全屏页（记忆 / 音乐 / 导演 / 设置）。
+    @State private var aiSheet: AIPageSheet?
 
     var body: some View {
         ZStack {
@@ -23,7 +26,11 @@ struct RootView: View {
                                 .frame(width: min(300, max(248, geo.size.width * 0.26)))
                                 .transition(.move(edge: .leading).combined(with: .opacity))
                         }
-                        ChatCard(showSidebar: $showSidebar)
+                        // 圆点转场宿主：换会话（= 换一页对话）时旧页碎点下坠、新页收拢，
+                        // 时序由 RippleTiming 定（0.18 + 0.06 + 0.06）。
+                        RippleHost(pageID: model.currentSessionID) {
+                            ChatCard(showSidebar: $showSidebar)
+                        }
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
@@ -70,6 +77,21 @@ struct RootView: View {
         }
         // 小窗（附件 / 选择文本 / AI 反问 / 技能）挂在整屏的根视图上，才会居中于屏幕。
         .overlay { PopupHost() }
+        // AI 操控（app_switch_page）发来的跳页请求：对话/工作直接切会话，其余页全屏打开。
+        .onReceive(NotificationCenter.default.publisher(for: AppModel.pageRequestNotification)) { note in
+            guard let raw = note.userInfo?["page"] as? String,
+                  let page = AppPage(rawValue: raw) else { return }
+            openAIPage(page)
+        }
+        .fullScreenCover(item: $aiSheet) { sheet in
+            aiPageView(sheet.page)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { aiSheet = nil })
+        }
+        // 代码块里的「运行」按钮统一走这里，开一个居中窗口跑这段代码。
+        .environment(\.dshRunCode) { code, _ in
+            popupCenter.current = .codeRunner(code)
+        }
         .onChange(of: showSplash) { showing in
             guard !showing else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
@@ -83,6 +105,43 @@ struct RootView: View {
         }
         .preferredColorScheme(.dark)
     }
+
+    /// AI 操控的跳页：对话/工作切成对应模式的会话，其余页开全屏窗口。
+    private func openAIPage(_ page: AppPage) {
+        switch page {
+        case .chat, .work:
+            let mode: SessionMode = page == .chat ? .chat : .work
+            if let session = model.sessions.first(where: { $0.mode == mode }) {
+                model.select(session.id)
+            } else {
+                model.newSession(mode: mode)
+            }
+        case .settings, .music, .memory, .director:
+            aiSheet = AIPageSheet(page: page)
+        }
+    }
+
+    @ViewBuilder
+    private func aiPageView(_ page: AppPage) -> some View {
+        switch page {
+        case .memory:
+            MemoryView().environmentObject(model)
+        case .music:
+            MusicView()
+        case .director:
+            DirectorView().environmentObject(model)
+        case .settings:
+            SettingsPage().environmentObject(model)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+/// AI 操控里能全屏打开的页；id 用页面 rawValue，同一页重复请求也能重新弹。
+private struct AIPageSheet: Identifiable {
+    let page: AppPage
+    var id: String { page.rawValue }
 }
 
 // MARK: - 侧边栏卡片
