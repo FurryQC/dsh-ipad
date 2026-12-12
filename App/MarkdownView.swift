@@ -811,6 +811,14 @@ fileprivate struct MDCodeBlockView: View {
     let language: String
     let code: String
 
+    @Environment(\.dshRunCode) private var runCode
+
+    /// JS / HTML 这两种能在设备上真跑，才给运行按钮。
+    private var runnable: Bool {
+        let lang = language.lowercased()
+        return lang == "js" || lang == "javascript" || lang == "html" || lang == "htm"
+    }
+
     /// 代码原样输出，横向滚动，不折行。
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -829,6 +837,33 @@ fileprivate struct MDCodeBlockView: View {
             RoundedRectangle(cornerRadius: Theme.radiusSmall, style: .continuous)
                 .stroke(Theme.stroke, lineWidth: 1)
         )
+        .overlay(alignment: .topTrailing) {
+            if runnable {
+                Button {
+                    runCode(code, language)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text("运行")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundColor(Theme.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(Theme.surface.opacity(0.92))
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(Theme.stroke, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(6)
+            }
+        }
     }
 }
 
