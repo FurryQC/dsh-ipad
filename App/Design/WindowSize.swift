@@ -106,10 +106,10 @@ struct DshWindowSizer: ViewModifier {
         _contentHeight = State(initialValue: CGFloat(initialRows) * WindowSizePolicy.rowHeight(in: geo))
     }
 
-    var body: some View {
+    func body(content: Content) -> some View {
         let policy = WindowSizePolicy.policy(forEstimatedRows: estimatedRows)
         let target = policy.size(in: geo)
-        content
+        return content
             .background(
                 GeometryReader { proxy in
                     Color.clear
