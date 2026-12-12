@@ -10,6 +10,7 @@ enum PopupKind: Identifiable {
     case textSelection(String)
     case askUser(PendingQuestion)
     case skills
+    case codeRunner(String)
 
     var id: String {
         switch self {
@@ -21,6 +22,8 @@ enum PopupKind: Identifiable {
             return "askUser-\(question.id.uuidString)"
         case .skills:
             return "skills"
+        case .codeRunner:
+            return "codeRunner"
         }
     }
 
@@ -95,6 +98,11 @@ struct PopupHost: View {
                         center.skillChoice = choice
                     }
                 }
+            }
+        case .codeRunner(let code):
+            DshPopup(title: "运行代码", presentation: .window, onClose: { center.current = nil }) {
+                CodeRunnerView(initialCode: code)
+                    .environmentObject(model)
             }
         }
     }
