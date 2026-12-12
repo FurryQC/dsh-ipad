@@ -110,7 +110,7 @@ final class AppModel: ObservableObject {
     @Published var isFetchingModels = false
 
     /// 记忆注入开关（设置页「记忆」里可以关）。关掉后系统提示词不拼记忆摘要。
-    @Published var memoryInjectionEnabled: Bool {
+    @Published var memoryInjectionEnabled: Bool = true {
         didSet { UserDefaults.standard.set(memoryInjectionEnabled, forKey: Keys.memoryInjection) }
     }
 
@@ -1754,6 +1754,7 @@ extension AppModel {
                     "sessionCount": String(self.sessions.count),
                     "currentSession": session?.title ?? "",
                     "currentSessionItems": String(session?.items.count ?? 0),
+                    "sessions": self.sessions.map(\.title).joined(separator: " / "),
                     "mode": session?.mode == .chat ? "chat" : "work",
                     "model": self.model,
                     "isRunning": self.isRunning ? "1" : "0",
@@ -1811,6 +1812,18 @@ extension AppModel {
             guard Theme.accentOptions.contains(where: { $0.id == value }) else { return false }
             accentName = value
             return true
+        case "glass", "glassStyle":
+            guard value == "liquid" || value == "legacy" else { return false }
+            GlassStore.shared.update { $0.style = value }
+            return true
+        case "glassRefraction":
+            guard let number = Double(value), (0...1).contains(number) else { return false }
+            GlassStore.shared.update { $0.refraction = number }
+            return true
+        case "glassBlur":
+            guard let number = Double(value), (0...1).contains(number) else { return false }
+            GlassStore.shared.update { $0.blurAmount = number }
+            return true
         default:
             return false
         }
@@ -1826,6 +1839,9 @@ extension AppModel {
         case "cardOpacity": return String(cardOpacity)
         case "sheetBlur": return String(sheetBlur)
         case "accent": return accentName
+        case "glass", "glassStyle": return GlassStore.shared.settings.style
+        case "glassRefraction": return String(GlassStore.shared.settings.refraction)
+        case "glassBlur": return String(GlassStore.shared.settings.blurAmount)
         default: return nil
         }
     }
