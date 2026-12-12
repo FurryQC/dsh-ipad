@@ -84,6 +84,9 @@ struct CodeRunnerView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dshDismiss) private var dismiss
 
+    /// 从聊天里的代码块点「运行」进来时带过来的代码；为 nil 就用示例。
+    var initialCode: String? = nil
+
     @State private var code = codeRunnerExample
     @State private var output = ""
     @State private var files: [URL] = []
@@ -117,6 +120,9 @@ struct CodeRunnerView: View {
         .navigationViewStyle(.stack)
         .preferredColorScheme(.dark)
         .onAppear {
+            if let initialCode, !initialCode.isEmpty, code == codeRunnerExample {
+                code = initialCode
+            }
             reloadFiles()
         }
         .overlay {
