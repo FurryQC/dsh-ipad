@@ -26,6 +26,9 @@ struct SettingsPage: View {
     @State private var showImport = false
     @State private var showCodeRunner = false
     @State private var showAgentTeam = false
+    @State private var showProjectMaker = false
+    @State private var showAiDetect = false
+    @State private var showCompanionBoard = false
     @State private var showRunLog = false
     @State private var showCustomWallpaper = false
     @State private var customWallpaperPrompt = ""
@@ -146,6 +149,35 @@ struct SettingsPage: View {
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
                 .environment(\.dshDismiss, { showDirector = false })
+        }
+        .fullScreenCover(isPresented: $showProjectMaker) {
+            ProjectMakerView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showProjectMaker = false })
+        }
+        .fullScreenCover(isPresented: $showAiDetect) {
+            AiDetectView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showAiDetect = false })
+        }
+        .fullScreenCover(isPresented: $showCodeRunner) {
+            CodeRunnerView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showCodeRunner = false })
+        }
+        .fullScreenCover(isPresented: $showAgentTeam) {
+            AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showAgentTeam = false })
+        }
+        .fullScreenCover(isPresented: $showCompanionBoard) {
+            CompanionBoardView()
+                .environmentObject(model)
+                .preferredColorScheme(.dark)
+                .environment(\.dshDismiss, { showCompanionBoard = false })
         }
         .alert("自定义壁纸", isPresented: $showCustomWallpaper) {
             TextField("比如：傍晚的蓝色海面，极简", text: $customWallpaperPrompt)
@@ -355,6 +387,42 @@ struct SettingsPage: View {
                         .tint(Theme.accent)
                 }
                 .frame(minHeight: 52)
+
+                SettingsDivider()
+
+                Button {
+                    showProjectMaker = true
+                } label: {
+                    SettingsNavRow(
+                        title: "项目工坊",
+                        detail: "按需求生成一整套源码工程包"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showAiDetect = true
+                } label: {
+                    SettingsNavRow(
+                        title: "AI 检测",
+                        detail: "估一段文字有多像 AI 写的"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showCodeRunner = true
+                } label: {
+                    SettingsNavRow(
+                        title: "代码运行",
+                        detail: "写一段 JS 直接跑，或从工作目录挑 .js / .html"
+                    )
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -893,6 +961,31 @@ struct SettingsPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.top, 6)
                 }
+
+                SettingsDivider()
+
+                Button {
+                    showAgentTeam = true
+                } label: {
+                    SettingsNavRow(
+                        title: "智能体团队",
+                        detail: "一个目标拆成多路子任务，并行跑"
+                    )
+                }
+                .buttonStyle(.plain)
+
+                SettingsDivider()
+
+                Button {
+                    showCompanionBoard = true
+                } label: {
+                    SettingsNavRow(
+                        title: "伴聊记录",
+                        detail: "看开关、下次唤醒和最近发出的消息",
+                        trailingDetail: companion.pendingCount > 0 ? "待发 \(companion.pendingCount)" : nil
+                    )
+                }
+                .buttonStyle(.plain)
 
                 SettingsDivider()
 
