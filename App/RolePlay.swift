@@ -288,6 +288,44 @@ final class RolePlayStore: ObservableObject {
         return Array(all.suffix(limit))
     }
 
+    /// 主对话系统提示词里的剧组片段：世界设定、在场角色、最近发生的事。
+    /// 只把「导演会话 = 当前会话」的激活剧组拼进去，别让别的会话也知道这群人。
+    /// 没有激活剧组或整组都退场时返回空串，调用方直接跳过。
+    func promptFragment(for directorSessionID: UUID) -> String {
+        guard let group = group(directorSessionID: directorSessionID), group.isActive else { return "" }
+        var sections: [String] = []
+
+        let world = group.world.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !world.isEmpty {
+            sections.append("剧情背景：\(world)")
+        }
+
+        let castLines = group.casts
+            .filter { $0.status != .removed }
+            .map { cast -> String in
+                let persona = cast.persona.trimmingCharacters(in: .whitespacesAndNewlines)
+                return persona.isEmpty ? "- \(cast.name)" : "- \(cast.name)：\(persona)"
+            }
+        if !castLines.isEmpty {
+            sections.append("当前剧组：\n" + castLines.joined(separator: "\n"))
+        }
+
+        let recent = recentLines(for: group.id, limit: 6).map { line -> String in
+            let who: String
+            switch line.author {
+            case .cast: who = line.castName ?? "角色"
+            case .director: who = line.castName.map { "旁白（点名 \($0)）" } ?? "旁白"
+            case .user: who = "导演"
+            }
+            return "\(who)：\(line.text)"
+        }
+        if !recent.isEmpty {
+            sections.append("最近发生：\n" + recent.joined(separator: "\n"))
+        }
+
+        return sections.joined(separator: "\n\n")
+    }
+
     /// 导演最后一次点名给这个角色的命令。角色卡片上显示的那行就是它。
     func command(for castName: String, groupID: String) -> String? {
         return lines(for: groupID).last { $0.author == .director && $0.castName == castName }?.text
@@ -993,6 +1031,8 @@ enum RPDirector {
         guard !text.isEmpty else {
             return "先写一句这一幕想要什么。"
         }
+        // 和 respond 一样，导演的第一句也要进时间线，否则首句只出现在请求里、页面上看不到。
+        store.appendLine(groupID: groupID, author: .user, text: text)
         guard let request = planRequest(base: base,
                                         apiKey: apiKey,
                                         model: model,
