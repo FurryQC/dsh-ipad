@@ -9,13 +9,16 @@ struct AgentTeamView: View {
     var model: String
 
     @Environment(\.dshDismiss) private var dismiss
-    @StateObject private var runner = AgentTeamRunner()
+    @EnvironmentObject private var appModel: AppModel
+    // 单例：关掉页面后 runner 还活着，重新打开仍能看到（并从磁盘恢复）上一次结果。
+    @ObservedObject private var runner = AgentTeamRunner.shared
     @ObservedObject private var wallpaper = WallpaperStore.shared
 
     @State private var goal = ""
     @State private var expanded: Set<String> = []
     @State private var startedAt: Date?
     @State private var finishedElapsed: TimeInterval = 0
+    @State private var sentToChat = false
 
     init(apiKey: String, baseURL: String, model: String) {
         self.apiKey = apiKey
@@ -56,11 +59,6 @@ struct AgentTeamView: View {
                 finishedElapsed = 0
             } else if let start = startedAt {
                 finishedElapsed = Date().timeIntervalSince(start)
-            }
-        }
-        .onDisappear {
-            if runner.isRunning {
-                runner.cancel()
             }
         }
     }
@@ -319,6 +317,23 @@ struct AgentTeamView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            HStack {
+                Spacer()
+
+                Button {
+                    appModel.acceptAgentTeamResult(runner.shareText)
+                    sentToChat = true
+                } label: {
+                    Label(sentToChat ? "已发到聊天" : "发到聊天",
+                          systemImage: sentToChat ? "checkmark" : "paperplane")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(sentToChat ? Theme.success : Theme.accent)
+                .disabled(runner.shareText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(.top, 10)
         }
     }
 
@@ -330,6 +345,7 @@ struct AgentTeamView: View {
         expanded = []
         finishedElapsed = 0
         startedAt = Date()
+        sentToChat = false
         runner.start(goal: text, apiKey: apiKey, baseURL: baseURL, model: model)
     }
 
