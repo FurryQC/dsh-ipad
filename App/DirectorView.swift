@@ -615,12 +615,24 @@ struct DirectorView: View {
         busy = true
         notice = nil
         Task { @MainActor in
-            let failure = await RPDirector.respond(store: store,
+            let failure: String?
+            if group.casts.isEmpty {
+                // 还没点名建角色：第一句交给 RPDirector 点名建角色并让角色开口；
+                // 网络失败后时间线可能已有导演那句，但没角色，下次发送还会再走开局。
+                failure = await RPDirector.opening(store: store,
                                                    groupID: group.id,
                                                    userInput: text,
                                                    base: model.baseURL,
                                                    apiKey: model.apiKey,
                                                    model: model.model)
+            } else {
+                failure = await RPDirector.respond(store: store,
+                                                   groupID: group.id,
+                                                   userInput: text,
+                                                   base: model.baseURL,
+                                                   apiKey: model.apiKey,
+                                                   model: model.model)
+            }
             busy = false
             notice = failure
         }
