@@ -37,12 +37,22 @@ private final class ResponseBox: @unchecked Sendable {
     var result: Result<String, Error> = .failure(TeamFailure("请求没有完成。"))
 }
 
+/// 关掉执行页后还要能恢复的最近一次结果。
+private struct TeamRunSnapshot: Codable {
+    var goal: String
+    var tasks: [TeamTask]
+    var summary: String
+    var phase: String
+    var updatedAt: Date
+}
+
 /// 并行子智能体编排器：plan 拆任务 → runAll 并行跑 → synthesize 汇总。
 ///
 /// 三个步骤都是同步阻塞的（URLSession + DispatchSemaphore），调用方负责放到后台。
-/// UI 用 `start`，它会把完整流程丢到全局队列；不要在主线程直接调 `run`，
-/// 否则 `runAll` 里的 `DispatchQueue.main.sync` 会和被占住的主线程互相等待。
+/// UI 用 `start`，它会把完整流程丢到全局队列；不要在主线程直接调 `run`。
 final class AgentTeamRunner: ObservableObject {
+    static let shared = AgentTeamRunner()
+
     @Published var tasks: [TeamTask] = []
     @Published var summary: String = ""
     @Published var phase: String = "待命"
@@ -65,10 +75,49 @@ final class AgentTeamRunner: ObservableObject {
 
     private let cancelLock = NSLock()
     private var cancelFlag = false
+    /// 后台线程读任务用的镜像；@Published 的 UI 更新改成异步后，逻辑不能再直接读 tasks。
+    private let stateLock = NSLock()
+    private var taskState: [TeamTask] = []
     private var currentGoal = ""
     private var startedAt = Date()
     private var failureNote: String?
     private let responseTimeout: TimeInterval = 150
+
+    private init() {
+        guard let url = Self.resultsURL,
+              let data = try? Data(contentsOf: url),
+              let snapshot = try? JSONDecoder().decode(TeamRunSnapshot.self, from: data) else { return }
+        currentGoal = snapshot.goal
+        tasks = snapshot.tasks
+        summary = snapshot.summary
+        phase = snapshot.phase
+    }
+
+    private static var resultsURL: URL? {
+        Workspace.prepare()
+        return Workspace.root.appendingPathComponent("agent-team-results.json")
+    }
+
+    /// 「发到聊天」用的纯文本汇总；页面关掉后从磁盘恢复，结果不再丢。
+    var shareText: String {
+        var lines: [String] = []
+        let trimmedSummary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedSummary.isEmpty {
+            lines.append(trimmedSummary)
+        }
+        if !tasks.isEmpty {
+            lines.append("")
+            lines.append("子任务：")
+            for task in tasks {
+                lines.append("- \(task.title) [\(task.status)]")
+                let result = task.result.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !result.isEmpty {
+                    lines.append("  \(result)")
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
 
     // MARK: - 对外入口
 
@@ -76,6 +125,8 @@ final class AgentTeamRunner: ObservableObject {
     func start(goal: String, apiKey: String, baseURL: String, model: String) {
         let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isRunning else { return }
+        // 上一轮的取消标志只属于上一轮，新的一轮从干净状态开始。
+        cancelled = false
         applyOnMain {
             self.phase = "准备中…"
             self.isRunning = true
@@ -89,7 +140,6 @@ final class AgentTeamRunner: ObservableObject {
     func run(goal: String, apiKey: String, baseURL: String, model: String) {
         let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        cancelled = false
         failureNote = nil
         startedAt = Date()
         applyOnMain {
@@ -100,7 +150,7 @@ final class AgentTeamRunner: ObservableObject {
         }
 
         plan(goal: text, apiKey: apiKey, baseURL: baseURL, model: model)
-        if cancelled || tasks.isEmpty {
+        if cancelled || snapshotTasks().isEmpty {
             finishRun()
             return
         }
@@ -127,8 +177,8 @@ final class AgentTeamRunner: ObservableObject {
         let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         currentGoal = text
-        cancelled = false
         failureNote = nil
+        setTaskState([])
         applyOnMain {
             self.tasks = []
             self.summary = ""
@@ -146,6 +196,7 @@ final class AgentTeamRunner: ObservableObject {
             let raw = try send(system: system, user: prompt, maxTokens: 1200, apiKey: apiKey, baseURL: baseURL, model: model)
             let parsed = Self.parsePlan(raw, goal: text)
             let note = parsed.fallback ? "拆解结果不是标准 JSON，已改为单任务执行。" : "拆出 \(parsed.tasks.count) 个子任务，准备并行执行。"
+            setTaskState(parsed.tasks)
             applyOnMain {
                 self.tasks = parsed.tasks
                 self.phase = note
@@ -153,6 +204,7 @@ final class AgentTeamRunner: ObservableObject {
         } catch {
             let note = "拆解失败：\(error.localizedDescription)"
             failureNote = note
+            setTaskState([])
             applyOnMain {
                 self.tasks = []
                 self.phase = note
@@ -163,7 +215,7 @@ final class AgentTeamRunner: ObservableObject {
     // MARK: - 第二步：并行跑
 
     func runAll(apiKey: String, baseURL: String, model: String) {
-        let snapshot = tasks
+        let snapshot = snapshotTasks()
         guard !snapshot.isEmpty else { return }
         applyOnMain { self.phase = "并行执行 \(snapshot.count) 个子任务…" }
 
@@ -226,7 +278,7 @@ final class AgentTeamRunner: ObservableObject {
     // MARK: - 第三步：汇总
 
     func synthesize(apiKey: String, baseURL: String, model: String) {
-        let snapshot = tasks
+        let snapshot = snapshotTasks()
         guard !snapshot.isEmpty else { return }
 
         if cancelled {
@@ -297,8 +349,9 @@ final class AgentTeamRunner: ObservableObject {
     private func finishRun() {
         let seconds = Date().timeIntervalSince(startedAt)
         applyOnMain {
+            let wasCancelled = self.cancelled
             self.isRunning = false
-            if self.cancelled {
+            if wasCancelled {
                 if self.summary.isEmpty {
                     self.summary = "任务已取消。"
                 }
@@ -308,10 +361,32 @@ final class AgentTeamRunner: ObservableObject {
             } else {
                 self.phase = String(format: "完成，用时 %.1f 秒", seconds)
             }
+            // 这一轮结束才清取消标志，下一轮 start 自己会再清一次。
+            self.cancelled = false
+            self.archiveResult()
+        }
+    }
+
+    /// 只写这一轮真正产生过的结果，避免拆解阶段失败时用空结果盖掉上一次。
+    private func archiveResult() {
+        guard !tasks.isEmpty || !summary.isEmpty else { return }
+        guard let url = Self.resultsURL else { return }
+        let snapshot = TeamRunSnapshot(goal: currentGoal,
+                                       tasks: tasks,
+                                       summary: summary,
+                                       phase: phase,
+                                       updatedAt: Date())
+        do {
+            let data = try JSONEncoder().encode(snapshot)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // 落盘失败不影响本次展示；页面关掉最多丢这一次的恢复能力。
         }
     }
 
     private func updateTask(_ id: String, status: String, result: String) {
+        // 先把结果同步写进后台镜像，synthesize 在 group.wait 之后才读得到最新状态。
+        updateTaskState(id, status: status, result: result)
         applyOnMain {
             guard let index = self.tasks.firstIndex(where: { $0.id == id }) else { return }
             self.tasks[index].status = status
@@ -321,14 +396,33 @@ final class AgentTeamRunner: ObservableObject {
         }
     }
 
-    /// 所有 @Published 的写入都从这里走。主线程直接执行，后台线程同步切回主线程。
+    private func snapshotTasks() -> [TeamTask] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return taskState
+    }
+
+    private func setTaskState(_ tasks: [TeamTask]) {
+        stateLock.lock()
+        taskState = tasks
+        stateLock.unlock()
+    }
+
+    private func updateTaskState(_ id: String, status: String, result: String) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard let index = taskState.firstIndex(where: { $0.id == id }) else { return }
+        taskState[index].status = status
+        taskState[index].result = result
+    }
+
+    /// 所有 @Published 的写入都从这里走。主线程直接执行，后台线程异步切回主线程，
+    /// 不用 sync —— 主线程忙的时候 sync 会把两边互相等死。
     private func applyOnMain(_ work: @escaping () -> Void) {
         if Thread.isMainThread {
             work()
         } else {
-            DispatchQueue.main.sync {
-                work()
-            }
+            DispatchQueue.main.async(execute: work)
         }
     }
 
