@@ -913,6 +913,22 @@ struct ChatCard: View {
                     .buttonStyle(.plain)
                 }
                 SkillsButton(onTap: { popupCenter.current = .skills })
+                Button {
+                    model.openAppPage(.director)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "theatermasks")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("角色扮演")
+                            .font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundColor(Theme.textSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.isRunning)
                 if model.isRunning {
                     HStack(spacing: 5) {
                         Image(systemName: "bolt.fill").font(.system(size: 9, weight: .semibold))
