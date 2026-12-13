@@ -293,7 +293,10 @@ final class RolePlayStore: ObservableObject {
     /// 没有激活剧组或整组都退场时返回空串，调用方直接跳过。
     func promptFragment(for directorSessionID: UUID) -> String {
         guard let group = group(directorSessionID: directorSessionID), group.isActive else { return "" }
-        var sections: [String] = []
+        var sections: [String] = [
+            "你是这场角色扮演的总控（当前主对话），只负责排戏、调度和裁决，不扮演任何角色。"
+                + "角色由各自的子智能体承担，子智能体有自己的独立会话。"
+        ]
 
         let world = group.world.trimmingCharacters(in: .whitespacesAndNewlines)
         if !world.isEmpty {
@@ -315,7 +318,7 @@ final class RolePlayStore: ObservableObject {
             switch line.author {
             case .cast: who = line.castName ?? "角色"
             case .director: who = line.castName.map { "旁白（点名 \($0)）" } ?? "旁白"
-            case .user: who = "导演"
+            case .user: who = "用户"
             }
             return "\(who)：\(line.text)"
         }
@@ -324,6 +327,28 @@ final class RolePlayStore: ObservableObject {
         }
 
         return sections.joined(separator: "\n\n")
+    }
+
+    /// 子智能体会话的人格片段：会话绑定到哪个角色，就用哪个角色的人设说话。
+    /// `AppModel.basePrompt(sessionID:)` 会把它拼进该会话的系统提示词。
+    func personaFragment(for sessionID: UUID) -> String {
+        let key = sessionID.uuidString
+        for group in groups {
+            guard let cast = group.casts.first(where: { $0.status != .removed && $0.sessionID == key }) else {
+                continue
+            }
+            var lines = [
+                "你现在扮演「\(cast.name)」，这是你的角色人格，优先于普通助手语气。",
+                cast.persona.isEmpty ? "没有更多设定，按名字和现场语境自然发挥。" : cast.persona,
+                "只以「\(cast.name)」的身份说话，不要跳出角色，不要自称 AI。"
+            ]
+            let world = group.world.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !world.isEmpty {
+                lines.append("剧情背景：\(world)")
+            }
+            return lines.joined(separator: "\n")
+        }
+        return ""
     }
 
     /// 导演最后一次点名给这个角色的命令。角色卡片上显示的那行就是它。
@@ -657,7 +682,7 @@ enum RPDirector {
                             group: RPGroup,
                             userInput: String) -> URLRequest? {
         let system = """
-        你是这场多人角色扮演的导演，只负责搭班底和开场，不扮演任何角色。
+        你是这场多人角色扮演的总控，只负责搭班底和开场，不扮演任何角色。
         根据用户的要求和世界设定，给出这一场需要的角色名单。
         只输出一个 JSON 对象，不要 Markdown 代码块，不要任何解释。格式：
         {"casts":[{"name":"角色名","persona":"身份、说话方式、此刻想要什么"}],"order":["先开口的名字"],"scene":"开场旁白"}
@@ -707,7 +732,7 @@ enum RPDirector {
         let transcript = recentLines.suffix(16).map { line -> String in
             switch line.author {
             case .director:
-                return "导演：" + line.text
+                return "总控：" + line.text
             case .user:
                 return "用户：" + line.text
             case .cast:
@@ -736,7 +761,7 @@ enum RPDirector {
                             recentLines: [RPLine],
                             userInput: String) -> URLRequest? {
         let system = """
-        你是这场多人角色扮演的导演，只排戏，不扮演角色。
+        你是这场多人角色扮演的总控，只排戏，不扮演角色。
         根据用户这句话和最近的对话，决定下一拍怎么走。只输出一个 JSON 对象，不要 Markdown 代码块，不要解释。格式：
         {"order":["接下来说话的角色名"],"scene":"旁白或裁决","ask":"要问用户的话"}
         要求：
@@ -752,7 +777,7 @@ enum RPDirector {
         let transcript = recentLines.suffix(18).map { line -> String in
             switch line.author {
             case .director:
-                return "导演：" + line.text
+                return "总控：" + line.text
             case .user:
                 return "用户：" + line.text
             case .cast:
@@ -1052,7 +1077,7 @@ enum RPDirector {
             if !plan.scene.isEmpty {
                 store.appendLine(groupID: groupID, author: .director, text: plan.scene)
             }
-            return "导演没给出可用的角色名单，再点一次试试。"
+            return "总控没给出可用的角色名单，再点一次试试。"
         }
 
         var created: [String] = []
@@ -1126,7 +1151,7 @@ enum RPDirector {
         }
         if names.isEmpty {
             if turn.scene.isEmpty {
-                return "导演没有给出下一步，再点一次试试。"
+                return "总控没有给出下一步，再点一次试试。"
             }
             return nil
         }
@@ -1214,5 +1239,23 @@ enum RPDirector {
                 }
             }
         }
+    }
+
+    /// 新建子智能体后让它立刻说第一句。复用 `speak` 的请求与写回路径，
+    /// 失败也会以总控旁白的形式留在时间线上，不会静默。
+    @MainActor
+    static func introduce(store: RolePlayStore,
+                          groupID: String,
+                          castID: String,
+                          base: String,
+                          apiKey: String,
+                          model: String) async {
+        guard let cast = store.cast(groupID: groupID, castID: castID) else { return }
+        await speak(store: store,
+                    groupID: groupID,
+                    names: [cast.name],
+                    base: base,
+                    apiKey: apiKey,
+                    model: model)
     }
 }
