@@ -142,6 +142,12 @@ final class CompanionService: ObservableObject {
         registerBackgroundTaskIfNeeded()
         registerNotificationCategory()
 
+        // 新装用户从来没人提交过第一个请求：enabled 默认 true，启动时就得排上，
+        // 否则系统手里没有 request，永远不会唤醒这个 App。
+        if CompanionStore.enabled {
+            scheduleBackgroundRefresh()
+        }
+
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, error in
             if let error {
                 CompanionLog.write("通知授权请求失败：\(error.localizedDescription)")
@@ -158,9 +164,9 @@ final class CompanionService: ObservableObject {
     }
 
     private func registerNotificationCategory() {
-        // 故意不注册"回一句"的文字回复动作：App 没有 UNUserNotificationCenterDelegate
-        // 去消费回复内容，放一个点了没反应的按钮比不放更差。点通知会打开 App，
-        // 用户可以直接在输入框里回。
+        // 故意不注册"回一句"的文字回复动作：NotificationRouter 只把点开的通知正文
+        // 落进「伴聊」会话，消不掉系统通知自带输入框里的回复。与其放一个点了没反应的
+        // 按钮，不如点通知打开 App，让用户直接在输入框里回。
         // 目前 App 没有别的通知分类；以后增加时这里要改成读取现有分类再取并集。
         let category = UNNotificationCategory(
             identifier: Self.categoryIdentifier,
@@ -419,7 +425,7 @@ final class CompanionService: ObservableObject {
             content.body = String(body.prefix(300))
             content.sound = .default
             content.categoryIdentifier = Self.categoryIdentifier
-            content.userInfo = ["kind": "companion"]
+            content.userInfo = ["kind": "companion", "text": content.body]
 
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delays[index], repeats: false)
             let request = UNNotificationRequest(
@@ -451,6 +457,14 @@ final class CompanionService: ObservableObject {
         }
         CompanionStore.pendingCount = count
         pendingCount = count
+    }
+
+    /// 用户点开了一条伴聊通知：它已经不在待触发队列里，界面上的待发数跟着减一。
+    /// 刷新（`refreshPendingCount`）会按系统队列重新数一遍，所以这里只管即时反馈。
+    func noteMessageOpened() {
+        let next = max(0, CompanionStore.pendingCount - 1)
+        CompanionStore.pendingCount = next
+        pendingCount = next
     }
 
     /// 取消所有还没触发的伴聊通知，连同已经弹出来但还在通知中心里的。
