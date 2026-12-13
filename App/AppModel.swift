@@ -114,12 +114,19 @@ final class AppModel: ObservableObject {
         didSet { UserDefaults.standard.set(memoryInjectionEnabled, forKey: Keys.memoryInjection) }
     }
 
+    /// 自动积累记忆开关。关掉后每轮结束不再提炼新记忆，但已有记忆照常注入。
+    @Published var memoryAutoExtractEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(memoryAutoExtractEnabled, forKey: Keys.memoryAutoExtract) }
+    }
+
     /// 当前页面。AI 通过 app_page 切页时更新，ViewsRoot 监听通知真正跳转。
     @Published var currentPage: AppPage = .chat
     /// 视图层收到这个通知后自己打开对应整页（AI 操控和设置页共用）。
     static let pageRequestNotification = Notification.Name("DSHPageRequest")
     /// 正在提炼记忆的会话，避免同一轮结束后重复发请求。
     private var extractingMemories: Set<UUID> = []
+    /// 角色剧组的观察者：新增角色时给每个角色补一条子对话。
+    private var rolePlaySync: AnyCancellable?
 
     private var pendingPrompt: String?
     private var runTask: Task<Void, Never>?
@@ -151,6 +158,7 @@ final class AppModel: ObservableObject {
         static let customFontName = "dsh.customFontName"
         static let sheetBlur = "dsh.sheetBlur"
         static let memoryInjection = "dsh.memory.injection"
+        static let memoryAutoExtract = "dsh.memory.autoExtract"
     }
 
     // MARK: - 生命周期
@@ -182,9 +190,22 @@ final class AppModel: ObservableObject {
         totalTokens = defaults.integer(forKey: Keys.totalTokens)
         systemPromptOverride = UserDefaults.standard.string(forKey: AppModel.systemPromptKey) ?? ""
         memoryInjectionEnabled = defaults.object(forKey: Keys.memoryInjection) as? Bool ?? true
+        memoryAutoExtractEnabled = defaults.object(forKey: Keys.memoryAutoExtract) as? Bool ?? true
+        // 记忆落盘失败不能只停在记忆页：运行日志里也留一条，设置页能看到。
+        MemoryStore.shared.onError = { [weak self] message in
+            Task { @MainActor in self?.runLog(message) }
+        }
         MemoryStore.shared.load()
         installAppControl()
         CompanionService.shared.bootstrap()
+        // 通知 delegate 必须早于任何通知到达；AppModel.init 比界面出现更早。
+        NotificationRouter.shared.attach(model: self)
+        // 导演开局点名 / 手动加角色都会改 groups：新角色没有子对话时补一条并回填，
+        // 导演台的角色卡片才跳得进去。
+        rolePlaySync = RolePlayStore.shared.$groups
+            .sink { [weak self] groups in
+                Task { @MainActor in self?.syncCastSessions(groups) }
+            }
         Task { await CompanionService.shared.refreshPendingCount() }
         installWatchBridge()
         NotificationCenter.default.addObserver(forName: Tools.configChanged, object: nil, queue: .main) { [weak self] _ in
@@ -215,6 +236,9 @@ final class AppModel: ObservableObject {
         systemPromptOverride = defaults.string(forKey: AppModel.systemPromptKey) ?? ""
         if let memory = defaults.object(forKey: Keys.memoryInjection) as? Bool {
             memoryInjectionEnabled = memory
+        }
+        if let auto = defaults.object(forKey: Keys.memoryAutoExtract) as? Bool {
+            memoryAutoExtractEnabled = auto
         }
     }
 
@@ -1351,6 +1375,11 @@ final class AppModel: ObservableObject {
                 prompt += memory + "\n\n"
             }
         }
+        // 多人角色扮演：主对话得知道现在有哪个剧组、在演什么，不然「他们」是谁全靠猜。
+        let rolePlay = RolePlayStore.shared.promptFragment(for: sessionID)
+        if !rolePlay.isEmpty {
+            prompt += rolePlay + "\n\n"
+        }
         return prompt
             + DSHPrompt.ipadAppendix(toolNames: activeToolNames(isChat: isChat), mode: isChat ? "chat" : "work")
     }
@@ -1416,6 +1445,57 @@ final class AppModel: ObservableObject {
     private var storeURL: URL {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return docs.appendingPathComponent("sessions.json")
+    }
+
+    /// 点开伴聊通知后把正文落进「伴聊」会话；没有这个会话就新建一个。
+    func acceptCompanionMessage(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let item = ChatItem(role: .assistant, text: trimmed)
+        if let existing = sessions.first(where: { $0.title == "伴聊" }) {
+            appendItem(item, to: existing.id)
+            currentSessionID = existing.id
+            sortSessions()
+            save()
+        } else {
+            let session = ChatSession(title: "伴聊", mode: .chat, items: [item])
+            sessions.insert(session, at: 0)
+            currentSessionID = session.id
+            sortSessions()
+            save()
+        }
+    }
+
+    /// 给还没有子对话的角色建一条会话并回填，导演台的角色卡片才能跳进去。
+    /// 由 `RolePlayStore.$groups` 的订阅驱动，导演开局点名和手动加人都覆盖到。
+    private func syncCastSessions(_ groups: [RPGroup]) {
+        var added = false
+        for group in groups {
+            for cast in group.casts where cast.status != .removed && cast.sessionID == nil {
+                let session = ChatSession(title: cast.name, mode: .chat)
+                sessions.insert(session, at: 0)
+                RolePlayStore.shared.setCastSession(groupID: group.id,
+                                                   castID: cast.id,
+                                                   sessionID: session.id.uuidString)
+                added = true
+            }
+        }
+        guard added else { return }
+        sortSessions()
+        save()
+    }
+
+    /// 智能体团队的汇总结果：单独存成一个会话，别跟着执行页一起消失。
+    func acceptAgentTeamResult(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let session = ChatSession(title: "智能体团队",
+                                  mode: .chat,
+                                  items: [ChatItem(role: .assistant, text: trimmed)])
+        sessions.insert(session, at: 0)
+        currentSessionID = session.id
+        sortSessions()
+        save()
     }
 
     private func appendItem(_ item: ChatItem, to sessionID: UUID) {
@@ -1507,6 +1587,48 @@ final class AppModel: ObservableObject {
         WatchConfigServer.shared.stop()
         appendItem(ChatItem(role: .assistant, text: "屏幕识别已结束。", tag: "watch"), to: currentSessionID)
         return "屏幕识别已停止，产生的记录在对话里折叠成「屏幕识别信息」一组。"
+    }
+
+    /// 设置页「保存设置」用的启动入口：复用 `beginScreenWatch` 后面的同一套循环，
+    /// 但不弹开始页、不改模型参数 —— 用户已经在设置页把 key、间隔、提示词填好了。
+    /// 保存即开始轮询，之后从控制中心点系统广播按钮启动扩展即可。
+    func startWatchFromSettings(_ config: WatchShared.Config) {
+        var config = config
+        if config.apiKey.isEmpty {
+            config.apiKey = Keychain.loadAPIKey()
+        }
+        // `pollWatchFrames` 认的是 App 主钥匙串；重签后钥匙串可能读不到，而共享容器里还有
+        // 上次保存的 key。主钥匙串为空时补一份，保证 App 侧轮询和扩展用同一把 key。
+        if Keychain.loadAPIKey().isEmpty, !config.apiKey.isEmpty {
+            Keychain.saveAPIKey(config.apiKey)
+        }
+        config.enabled = true
+        WatchShared.save(config)
+        WatchShared.clearFrames()
+        // 扩展读不到 App Group 时用这条 loopback 通道取配置（重签后 entitlement 常丢）。
+        WatchConfigServer.shared.serveSaved()
+
+        watchFrames = 0
+        watchLastFrameAt = nil
+        lastFrameStamp = 0
+        watchInFlight = false
+        watchActive = true
+        requestWatchNotificationPermission()
+        startWatchPolling()
+    }
+
+    /// 设置页的停止按钮：停 loopback、停轮询、清掉共享帧，不再往对话里追加记录。
+    /// 扩展本身还在广播时，用户仍要从控制中心的红条停掉它 —— 这里只管 App 这一侧。
+    func stopWatchFromSettings() {
+        var config = WatchShared.load()
+        config.enabled = false
+        WatchShared.save(config)
+        watchPoll?.cancel()
+        watchPoll = nil
+        watchActive = false
+        watchInFlight = false
+        WatchShared.clearFrames()
+        WatchConfigServer.shared.stop()
     }
 
     private func screenWatchStatus() -> String {
@@ -1862,15 +1984,18 @@ extension AppModel {
     /// 一轮跑完后让模型从最近的转写稿里挑值得长期记住的事实。
     /// 开关关着、key 没配、提炼失败或结果为空都静默跳过——记忆是锦上添花，不阻塞聊天。
     func extractMemoriesIfNeeded(sessionID: UUID) {
-        guard memoryInjectionEnabled else { return }
+        guard memoryAutoExtractEnabled else { return }
         guard !extractingMemories.contains(sessionID) else { return }
         guard let session = sessions.first(where: { $0.id == sessionID }) else { return }
         let transcript = MemoryExtractor.extractMessages(from: session.items).joined(separator: "\n")
         guard !transcript.isEmpty else { return }
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return }
+        guard let request = MemoryExtractor.makeRequest(base: baseURL, apiKey: key, model: model, transcript: transcript) else {
+            runLog("记忆提炼跳过: 接口地址不可用")
+            return
+        }
         extractingMemories.insert(sessionID)
-        let request = MemoryExtractor.makeRequest(base: baseURL, apiKey: key, model: model, transcript: transcript)
         Task { @MainActor in
             defer { self.extractingMemories.remove(sessionID) }
             do {
