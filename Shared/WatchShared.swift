@@ -252,15 +252,54 @@ enum WatchShared {
         return parts.joined(separator: " · ")
     }
 
-    static func recordResult(_ text: String) {
+    /// 识别结果落盘：UserDefaults 和一份 JSON 文件镜像同时写。
+    ///
+    /// 跨进程 UserDefaults 偶尔会滞后，主 App 读文件兜底；两路都失败才返回 false，
+    /// 扩展拿到 false 会把原因写进诊断，不让结果静默丢掉。
+    @discardableResult
+    static func recordResult(_ text: String) -> Bool {
+        let stamp = Date().timeIntervalSince1970
         defaults.set(text, forKey: lastResultKey)
-        defaults.set(Date().timeIntervalSince1970, forKey: lastResultAtKey)
+        defaults.set(stamp, forKey: lastResultAtKey)
+        let readBack = defaults.string(forKey: lastResultKey) == text
+        let fileOK = writeLastResultFile(text: text, stamp: stamp)
+        return readBack || fileOK
     }
 
+    /// 最近一条识别结果：偏好项和文件镜像都读，取时间戳较新的那份。
     static func lastResult() -> (text: String, at: Date?)? {
-        guard let text = defaults.string(forKey: lastResultKey) else { return nil }
-        let stamp = defaults.double(forKey: lastResultAtKey)
-        return (text, stamp > 0 ? Date(timeIntervalSince1970: stamp) : nil)
+        var candidates: [(text: String, at: Double)] = []
+        if let text = defaults.string(forKey: lastResultKey) {
+            candidates.append((text, defaults.double(forKey: lastResultAtKey)))
+        }
+        if let url = lastResultFileURL,
+           let data = try? Data(contentsOf: url),
+           let json = try? JSONSerialization.jsonObject(with: data),
+           let object = json as? [String: Any],
+           let text = object["text"] as? String {
+            candidates.append((text, (object["at"] as? Double) ?? 0))
+        }
+        guard let newest = candidates.max(by: { $0.at < $1.at }) else { return nil }
+        return (newest.text, newest.at > 0 ? Date(timeIntervalSince1970: newest.at) : nil)
+    }
+
+    /// 结果文件镜像和配置走同一套容器策略：App Group 优先，读不到再退回本进程 Documents。
+    private static var lastResultFileURL: URL? {
+        if let base = containerURL { return base.appendingPathComponent("watch-last-result.json") }
+        return localFallbackFrameDirectory?.appendingPathComponent("watch-last-result.json")
+    }
+
+    private static func writeLastResultFile(text: String, stamp: Double) -> Bool {
+        guard let url = lastResultFileURL,
+              let data = try? JSONSerialization.data(withJSONObject: ["text": text, "at": stamp]) else { return false }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
     }
 
     static let diagKey = "watch.diag"
@@ -300,7 +339,7 @@ enum WatchShared {
 
     /// 给用户看的容器诊断摘要（App 与扩展都用它，方便对照）。
     static func containerDiagnostics() -> String {
-        "路径=\(containerPath)；自检=\(groupProbe())"
+        "路径=\(containerPath)；自检=\(groupProbe())；\(frameChannelSummary())"
     }
 
     static func readDiag() -> Diag {
@@ -331,49 +370,144 @@ enum WatchShared {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suiteName)
     }
 
-    private static var framesDirectory: URL? {
-        guard let base = containerURL else { return nil }
-        let dir = base.appendingPathComponent("frames", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: dir.path) {
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    /// 帧目录落在哪一层。
+    enum FrameChannel: String {
+        case appGroup
+        case localDocuments
+
+        var label: String {
+            switch self {
+            case .appGroup: return "App Group"
+            case .localDocuments: return "本进程 Documents"
+            }
         }
-        return dir
     }
 
-    /// 扩展把一帧 JPEG 落进共享容器，并写一个时间戳；主 App 靠时间戳判断是不是新帧。
+    /// 一次帧目录解析的结果。
+    struct FrameStore {
+        var directory: URL
+        var channel: FrameChannel
+        /// 人话版落点，写进诊断。
+        var detail: String
+    }
+
+    /// 一次写帧的结果。
+    struct FrameWriteResult {
+        var ok: Bool
+        var channel: FrameChannel
+        var directory: String
+        var detail: String
+    }
+
+    /// 解析帧目录：优先 App Group（两个进程唯一都能读的），拿不到容器就退回本进程
+    /// Documents 下的 `watch-frames`。回退路径只有本进程读得到，App 侧会读不到 ——
+    /// `detail` 里必须写清楚，诊断页靠它定位 entitlement 问题。
+    static var frameStore: FrameStore? {
+        let manager = FileManager.default
+        var notes: [String] = []
+        if let base = containerURL {
+            let dir = base.appendingPathComponent("frames", isDirectory: true)
+            do {
+                try manager.createDirectory(at: dir, withIntermediateDirectories: true)
+                return FrameStore(directory: dir, channel: .appGroup, detail: "App Group 容器：\(dir.path)")
+            } catch {
+                notes.append("App Group 帧目录创建失败（\(error.localizedDescription)）")
+            }
+        } else {
+            notes.append("App Group 容器不可用（检查两个 target 的 entitlement）")
+        }
+        guard let dir = localFallbackFrameDirectory else {
+            notes.append("本进程 Documents 也拿不到")
+            return nil
+        }
+        do {
+            try manager.createDirectory(at: dir, withIntermediateDirectories: true)
+            notes.append("退回本进程 Documents：\(dir.path)（跨进程读不到，App 侧可能取不到帧）")
+            return FrameStore(directory: dir, channel: .localDocuments, detail: notes.joined(separator: "；"))
+        } catch {
+            notes.append("回退目录创建失败（\(error.localizedDescription)）")
+            return nil
+        }
+    }
+
+    /// 本进程自己的回退目录。扩展和 App 是两个容器，这里各写各的，跨进程读不到。
+    private static var localFallbackFrameDirectory: URL? {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("watch-frames", isDirectory: true)
+    }
+
+    /// 读帧时按同样顺序试：App Group → 本进程回退目录，取时间戳最新的那帧。
+    private static func frameDirectories() -> [URL] {
+        var dirs: [URL] = []
+        if let base = containerURL {
+            dirs.append(base.appendingPathComponent("frames", isDirectory: true))
+        }
+        if let fallback = localFallbackFrameDirectory {
+            dirs.append(fallback)
+        }
+        return dirs
+    }
+
+    /// 诊断页用的帧目录摘要（只描述，不建目录）。
+    static func frameChannelSummary() -> String {
+        if let base = containerURL {
+            return "帧目录=App Group \(base.appendingPathComponent("frames").path)"
+        }
+        if let fallback = localFallbackFrameDirectory {
+            return "帧目录=本进程 Documents \(fallback.path)（跨进程读不到）"
+        }
+        return "帧目录=不可用"
+    }
+
+    /// 扩展把一帧 JPEG 落盘，并写一个时间戳；主 App 靠时间戳判断是不是新帧。
     @discardableResult
     static func writeFrame(_ jpeg: Data) -> Bool {
-        guard let dir = framesDirectory else { return false }
+        writeFrameDetailed(jpeg).ok
+    }
+
+    /// 同上，但把落点和失败原因一起带回来，调用方必须写进诊断（不要静默）。
+    static func writeFrameDetailed(_ jpeg: Data) -> FrameWriteResult {
+        guard let store = frameStore else {
+            return FrameWriteResult(ok: false, channel: .localDocuments, directory: "nil",
+                                    detail: "没有可写的帧目录：App Group 和本进程 Documents 都不可用")
+        }
+        let image = store.directory.appendingPathComponent("latest.jpg")
+        let meta = store.directory.appendingPathComponent("latest.stamp")
         let stamp = Date().timeIntervalSince1970
-        let image = dir.appendingPathComponent("latest.jpg")
-        let meta = dir.appendingPathComponent("latest.stamp")
         do {
             try jpeg.write(to: image, options: .atomic)
             try Data(String(stamp).utf8).write(to: meta, options: .atomic)
-            return true
+            return FrameWriteResult(ok: true, channel: store.channel, directory: store.directory.path,
+                                    detail: "\(store.channel.label)：\(store.directory.path)")
         } catch {
-            return false
+            return FrameWriteResult(ok: false, channel: store.channel, directory: store.directory.path,
+                                    detail: "写帧失败（\(store.channel.label)：\(store.directory.path)）：\(error.localizedDescription)")
         }
     }
 
     /// 主 App 取最新一帧；时间戳不大于 `after` 就返回 nil（没有新帧）。
     static func takeFrame(after lastStamp: Double) -> (jpeg: Data, stamp: Double)? {
-        guard let dir = framesDirectory else { return nil }
-        let meta = dir.appendingPathComponent("latest.stamp")
-        let image = dir.appendingPathComponent("latest.jpg")
-        guard let metaData = try? Data(contentsOf: meta),
-              let text = String(data: metaData, encoding: .utf8),
-              let stamp = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              stamp > lastStamp,
-              let jpeg = try? Data(contentsOf: image) else { return nil }
-        return (jpeg, stamp)
+        var newest: (jpeg: Data, stamp: Double)?
+        for dir in frameDirectories() {
+            let meta = dir.appendingPathComponent("latest.stamp")
+            let image = dir.appendingPathComponent("latest.jpg")
+            guard let metaData = try? Data(contentsOf: meta),
+                  let text = String(data: metaData, encoding: .utf8),
+                  let stamp = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  stamp > lastStamp,
+                  let jpeg = try? Data(contentsOf: image) else { continue }
+            if let current = newest, current.stamp >= stamp { continue }
+            newest = (jpeg, stamp)
+        }
+        return newest
     }
 
     /// 停止时清掉残留帧，避免下次启动把旧画面当新帧发出去。
     static func clearFrames() {
-        guard let dir = framesDirectory else { return }
-        for name in ["latest.jpg", "latest.stamp"] {
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+        for dir in frameDirectories() {
+            for name in ["latest.jpg", "latest.stamp"] {
+                try? FileManager.default.removeItem(at: dir.appendingPathComponent(name))
+            }
         }
     }
 }
