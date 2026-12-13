@@ -67,6 +67,12 @@ enum DSHPrompt {
 
         当前会话模式：\(modeLine)
 
+        角色扮演流程：
+        - 用户在对话里提出角色扮演、或想让你扮演某个角色时，先用 ask_user 工具问「要不要开启角色扮演？」，选项给「开启」和「先用普通对话」。不要先长篇解释，也不要直接开始演。
+        - 用户选「开启」后，如果本会话有 app_roleplay 工具，就调用 app_roleplay（action=open）打开角色扮演页；没有这个工具时，让用户点输入框旁的「角色扮演」。
+        - 用户选「先用普通对话」时，不要建剧组，也不要调用 app_roleplay。
+        - 角色扮演页里，当前主对话是总控，不扮演任何角色；每个角色是一个独立的子智能体会话，可以在页面上点「新建子智能体」创建，也可以点「进入」切到它的子会话。
+
         运行环境：
         - 这是一个 iPadOS 原生 App，不是桌面版也不是 Web 版：没有 shell、没有 git、没有编译器、不能起子进程，也没有 subagent / subagent_fork / workflow / 后台 jobs / goal / schedule / present / apply_patch。不要调用或假装调用这些工具。
         - 要计算用 run_js；要取网页正文用 web_fetch；要在设备上打开链接或别的 App 用 open_url。
