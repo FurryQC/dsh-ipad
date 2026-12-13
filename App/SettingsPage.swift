@@ -17,7 +17,6 @@ struct SettingsPage: View {
     @State private var showConnection = false
     @State private var showMemory = false
     @State private var showMusic = false
-    @State private var showDirector = false
     @State private var showGlassPage = false
     @State private var showPromptPage = false
     @State private var showWallpaper = false
@@ -143,12 +142,6 @@ struct SettingsPage: View {
             MusicView()
                 .preferredColorScheme(.dark)
                 .environment(\.dshDismiss, { showMusic = false })
-        }
-        .fullScreenCover(isPresented: $showDirector) {
-            DirectorView()
-                .environmentObject(model)
-                .preferredColorScheme(.dark)
-                .environment(\.dshDismiss, { showDirector = false })
         }
         .fullScreenCover(isPresented: $showProjectMaker) {
             ProjectMakerView()
@@ -1017,15 +1010,6 @@ struct SettingsPage: View {
                         detail: "在线解析需要网易云 cookie，多数歌会失败；推荐导入本地文件",
                         trailingDetail: MusicService.shared.current?.title
                     )
-                }
-                .buttonStyle(.plain)
-
-                SettingsDivider()
-
-                Button {
-                    showDirector = true
-                } label: {
-                    SettingsNavRow(title: "导演", detail: "角色扮演与 AI 导演")
                 }
                 .buttonStyle(.plain)
             }
