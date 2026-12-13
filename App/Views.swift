@@ -16,6 +16,11 @@ struct RootView: View {
     /// AI 操控请求打开的全屏页（记忆 / 音乐 / 导演 / 设置）。
     @State private var aiSheet: AIPageSheet?
 
+    /// 圆点转场的页标识：换会话、切模式、切页（设置 / 音乐 / AI 跳页）都算换页。
+    private var pageID: String {
+        "\(model.currentSessionID.uuidString)|\(model.currentSession?.mode.rawValue ?? "none")|\(model.currentPage.rawValue)"
+    }
+
     var body: some View {
         ZStack {
             WallpaperBackground {
@@ -26,9 +31,9 @@ struct RootView: View {
                                 .frame(width: min(300, max(248, geo.size.width * 0.26)))
                                 .transition(.move(edge: .leading).combined(with: .opacity))
                         }
-                        // 圆点转场宿主：换会话（= 换一页对话）时旧页碎点下坠、新页收拢，
+                        // 圆点转场宿主：换会话、切页时旧页碎点下坠、新页收拢，
                         // 时序由 RippleTiming 定（0.18 + 0.06 + 0.06）。
-                        RippleHost(pageID: model.currentSessionID) {
+                        RippleHost(pageID: pageID) {
                             ChatCard(showSidebar: $showSidebar)
                         }
                     }
@@ -83,14 +88,14 @@ struct RootView: View {
                   let page = AppPage(rawValue: raw) else { return }
             openAIPage(page)
         }
-        .fullScreenCover(item: $aiSheet) { sheet in
+        .fullScreenCover(item: $aiSheet, onDismiss: { model.currentPage = .chat }) { sheet in
             aiPageView(sheet.page)
                 .preferredColorScheme(.dark)
                 .environment(\.dshDismiss, { aiSheet = nil })
         }
-        // 代码块里的「运行」按钮统一走这里，开一个居中窗口跑这段代码。
-        .environment(\.dshRunCode) { code, _ in
-            popupCenter.current = .codeRunner(code)
+        // 代码块里的「运行」按钮统一走这里：html 开预览，js 开运行窗口。
+        .environment(\.dshRunCode) { code, language in
+            popupCenter.current = .codeRunner(code: code, language: language)
         }
         .onChange(of: showSplash) { showing in
             guard !showing else { return }
@@ -394,8 +399,11 @@ struct ChatCard: View {
     /// 小窗状态写到这里，由根视图的 `PopupHost` 统一呈现。
     @EnvironmentObject private var popupCenter: PopupCenter
     @Binding var showSidebar: Bool
+    /// 迷你播放条用它判断有没有在播；音乐页本身由这里全屏打开。
+    @ObservedObject private var music = MusicService.shared
 
     @State private var showSettings = false
+    @State private var showMusic = false
     @State private var showBrowser = false
     @State private var draft = ""
     /// 工具结果里的 HTML 预览交给整张卡片来弹，避免小卡片自己开全屏页。
@@ -412,6 +420,11 @@ struct ChatCard: View {
             if mode == .chat && !model.isRunning { chatHint }
             if let text = model.errorText { errorBanner(text) }
             messageList
+            if music.current != nil {
+                MiniPlayerBar { showMusic = true }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
+            }
             composer
         }
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
@@ -421,6 +434,10 @@ struct ChatCard: View {
             SettingsPage()
                 .environmentObject(model)
                 .environment(\.dshDismiss, { showSettings = false })
+        }
+        .fullScreenCover(isPresented: $showMusic) {
+            MusicView()
+                .environment(\.dshDismiss, { showMusic = false })
         }
         .fullScreenCover(isPresented: $showBrowser) {
             BrowserView()
@@ -462,6 +479,13 @@ struct ChatCard: View {
             guard let value else { return }
             draft = value
             model.draftInjection = nil
+        }
+        // 转场看的是「当前页面」：打开/收起整页时同步，让切页也走圆点转场。
+        .onChange(of: showSettings) { value in
+            model.currentPage = value ? .settings : .chat
+        }
+        .onChange(of: showMusic) { value in
+            model.currentPage = value ? .music : .chat
         }
         .overlay(alignment: .bottom) {
             if let toast = model.toast {
