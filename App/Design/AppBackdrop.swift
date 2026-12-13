@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 全 App 统一的静态壁纸底：壁纸层 + 压暗，内容浮在上面。
 ///
@@ -13,7 +14,7 @@ struct AppBackdrop<Content: View>: View {
 
     @ObservedObject private var store = WallpaperStore.shared
 
-    @ViewBuilder var content: () -> Content
+    var content: () -> Content
 
     init(dim: Double = 0.35,
          blur: Double = 6,
