@@ -85,7 +85,7 @@ struct DirectorView: View {
             .buttonStyle(.plain)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("导演台")
+                Text("角色扮演")
                     .font(Theme.title(24))
                     .foregroundColor(Theme.textPrimary)
                 Text(subtitle)
@@ -115,9 +115,9 @@ struct DirectorView: View {
     }
 
     private var subtitle: String {
-        guard let group = group else { return "还没有剧组" }
+        guard let group = group else { return "还没有角色" }
         let state = group.isActive ? "演出中" : "已收工"
-        return "\(group.castCount)/\(RPGroup.maxCasts) 个角色 · " + state
+        return "\(group.castCount)/\(RPGroup.maxCasts) 个子智能体 · " + state
     }
 
     // MARK: - 世界设定
@@ -196,7 +196,7 @@ struct DirectorView: View {
         let visible = group.casts.filter { $0.status != .removed }
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("角色")
+                Text("子智能体")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(Theme.textPrimary)
                 Text("\(group.castCount)/\(RPGroup.maxCasts)")
@@ -211,7 +211,7 @@ struct DirectorView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "plus")
                             .font(.system(size: 10, weight: .bold))
-                        Text("新增角色")
+                        Text("新建子智能体")
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundColor(Theme.accent)
@@ -227,7 +227,7 @@ struct DirectorView: View {
             }
 
             if visible.isEmpty {
-                Text("还没有角色。可以让主对话点名，或者在上面手工加一个。")
+                Text("还没有子智能体。可以让主对话点名，或者点上面新建一个。")
                     .font(.system(size: 12))
                     .foregroundColor(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -264,12 +264,17 @@ struct DirectorView: View {
                         .fill(Color.white.opacity(0.05))
                 )
 
+            Text("会给这个角色建一条独立的子会话，人设会写进它的系统提示词。")
+                .font(.system(size: 11))
+                .foregroundColor(Theme.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 Button {
                     addCast(group)
                 } label: {
-                    Text("建角色")
+                    Text("创建子智能体")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundColor(castName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Theme.textTertiary : Theme.bg)
                         .padding(.horizontal, 12)
@@ -304,7 +309,33 @@ struct DirectorView: View {
                     .padding(.vertical, 2)
                     .background(Capsule().fill(statusColor(cast.status).opacity(0.16)))
 
+                Text(boundSessionID(cast) == nil ? "无子会话" : "子会话")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(boundSessionID(cast) == nil ? Theme.textTertiary : Theme.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill((boundSessionID(cast) == nil ? Theme.textTertiary : Theme.accent).opacity(0.12)))
+
                 Spacer(minLength: 6)
+
+                if let sessionID = boundSessionID(cast) {
+                    Button {
+                        guard !model.isRunning else {
+                            notice = "当前对话还在生成，等它跑完再进去。"
+                            return
+                        }
+                        model.select(sessionID)
+                        dismiss()
+                    } label: {
+                        Text("进入")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundColor(Theme.accent)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Capsule().fill(Theme.accentSoft))
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 Button {
                     store.pause(groupID: group.id, castID: cast.id, cast.status != .paused)
@@ -353,7 +384,7 @@ struct DirectorView: View {
 
             if let command = store.command(for: cast.name, groupID: group.id) {
                 HStack(alignment: .top, spacing: 5) {
-                    Text("导演")
+                    Text("总控")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundColor(Theme.accent)
                         .padding(.horizontal, 5)
@@ -435,14 +466,14 @@ struct DirectorView: View {
                 HStack(spacing: 6) {
                     ProgressView()
                         .scaleEffect(0.6)
-                    Text("导演在排这一拍……")
+                    Text("总控在排这一拍……")
                         .font(.system(size: 11))
                         .foregroundColor(Theme.textTertiary)
                 }
             }
 
             if lines.isEmpty {
-                Text("还没有人开口。先写一句，让导演排第一拍。")
+                Text("还没有人开口。先写一句，让总控排第一拍。")
                     .font(.system(size: 12))
                     .foregroundColor(Theme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -484,7 +515,7 @@ struct DirectorView: View {
     private func authorTag(_ line: RPLine) -> some View {
         switch line.author {
         case .director:
-            Text("导演")
+            Text("总控")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundColor(Theme.accent)
                 .padding(.horizontal, 6)
@@ -532,7 +563,7 @@ struct DirectorView: View {
             Text("这个主对话还没开剧组")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundColor(Theme.textPrimary)
-            Text("在对话里打开「技能」里的多人角色扮演，主对话会替你点一组人；也可以先在这里开一组，手工加角色。")
+            Text("在对话页输入框旁点「角色扮演」就能进来；主对话会替你点一组人，也可以在这里新建子智能体。")
                 .font(.system(size: 12))
                 .foregroundColor(Theme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -557,7 +588,7 @@ struct DirectorView: View {
 
     private func inputBar(_ group: RPGroup) -> some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField("说一句，导演接着排……", text: $draft, axis: .vertical)
+            TextField("说一句，接着往下演……", text: $draft, axis: .vertical)
                 .font(.system(size: 14))
                 .foregroundColor(Theme.textPrimary)
                 .lineLimit(1...4)
@@ -597,15 +628,36 @@ struct DirectorView: View {
     private func addCast(_ group: RPGroup) {
         let name = castName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
-        let made = store.addCast(groupID: group.id, name: name, persona: castPersona)
-        if made == nil {
+        guard let made = model.createRolePlaySubAgent(groupID: group.id,
+                                                      name: name,
+                                                      persona: castPersona) else {
             notice = "角色已经 \(RPGroup.maxCasts) 个了，\(name) 先排进队列，等有人退场自动补上。"
-        } else {
-            notice = nil
+            return
         }
         castName = ""
         castPersona = ""
         showAddCast = false
+        notice = nil
+        busy = true
+        Task { @MainActor in
+            await RPDirector.introduce(store: store,
+                                       groupID: group.id,
+                                       castID: made.id,
+                                       base: model.baseURL,
+                                       apiKey: model.apiKey,
+                                       model: model.model)
+            busy = false
+            notice = "子智能体「\(made.name)」已就绪，点「进入」能和它单独对话。"
+        }
+    }
+
+    private func boundSessionID(_ cast: RPCast) -> UUID? {
+        guard !cast.sessionID.isEmpty,
+              let id = UUID(uuidString: cast.sessionID),
+              model.sessions.contains(where: { $0.id == id }) else {
+            return nil
+        }
+        return id
     }
 
     private func send(_ group: RPGroup) {
