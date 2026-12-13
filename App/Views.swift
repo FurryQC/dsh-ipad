@@ -16,11 +16,6 @@ struct RootView: View {
     /// AI 操控请求打开的全屏页（记忆 / 音乐 / 导演 / 设置）。
     @State private var aiSheet: AIPageSheet?
 
-    /// 圆点转场的页标识：换会话、切模式、切页（设置 / 音乐 / AI 跳页）都算换页。
-    private var pageID: String {
-        "\(model.currentSessionID.uuidString)|\(model.currentSession?.mode.rawValue ?? "none")|\(model.currentPage.rawValue)"
-    }
-
     var body: some View {
         ZStack {
             WallpaperBackground {
@@ -31,11 +26,7 @@ struct RootView: View {
                                 .frame(width: min(300, max(248, geo.size.width * 0.26)))
                                 .transition(.move(edge: .leading).combined(with: .opacity))
                         }
-                        // 圆点转场宿主：换会话、切页时旧页碎点下坠、新页收拢，
-                        // 时序由 RippleTiming 定（0.18 + 0.06 + 0.06）。
-                        RippleHost(pageID: pageID) {
-                            ChatCard(showSidebar: $showSidebar)
-                        }
+                        ChatCard(showSidebar: $showSidebar)
                     }
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
