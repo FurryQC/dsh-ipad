@@ -117,6 +117,13 @@ struct DshPopup<Content: View>: View {
         }
     }
 
+    /// 窗口宽度：沿用 `WindowSizePolicy` 的屏宽占比，再夹回原来的 280–620，
+    /// 避免这次接入让现有卡片宽度突变。
+    private func windowWidth(in geo: GeometryProxy) -> CGFloat {
+        let policyWidth = WindowSizePolicy.full.size(in: geo.size).width
+        return min(620, max(280, policyWidth))
+    }
+
     private func windowCard(in geo: GeometryProxy) -> some View {
         VStack(spacing: 0) {
             if !title.isEmpty {
@@ -141,7 +148,7 @@ struct DshPopup<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .padding(20)
-        .frame(width: max(280, min(620, geo.size.width - 48)))
+        .frame(width: windowWidth(in: geo))
         .frame(maxHeight: geo.size.height * 0.8)
         .background(Color.clear)
         .dshGlass(radius: 24)
@@ -200,7 +207,9 @@ struct DshPopup<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: geo.size.width, height: geo.size.height)
-        .background(Theme.bg)
+        // 全屏层也铺全局底板：里面的半透明 sheet（如 FilePeekSheet）压在自己的材质上，
+        // 纯 Theme.bg 会让它变成一块断层。
+        .background(AppBackdrop { EmptyView() })
         .offset(y: appeared ? 0 : geo.size.height)
     }
 
