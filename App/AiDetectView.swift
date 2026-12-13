@@ -267,6 +267,11 @@ struct AiDetectView: View {
                         }
                     }
                 }
+
+                Text("AI 检测结果仅供参考，不构成证据")
+                    .font(.system(size: 11))
+                    .foregroundColor(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -372,8 +377,8 @@ struct AiDetectView: View {
                     report = parsed
                     note = truncated ? "文本超过 \(Self.charLimit) 字，只评估了前面这部分。" : nil
                 } else {
-                    errorText = "没能从返回里解析出 JSON，下面是模型的原始输出。"
-                    rawReply = reply.text
+                    errorText = "解析失败，无法判断（返回里没有可用的 score）。下面是模型的原始返回片段。"
+                    rawReply = String(reply.text.prefix(1200))
                 }
             } catch {
                 if Task.isCancelled {
@@ -399,7 +404,11 @@ struct AiDetectView: View {
             return nil
         }
 
-        let score = min(100, max(0, intValue(object["score"]) ?? 0))
+        // score 是判断的主体；解析失败就整份失败，绝不默认 0 当成「人工」。
+        guard let rawScore = intValue(object["score"]) else {
+            return nil
+        }
+        let score = min(100, max(0, rawScore))
         let verdict = (object["verdict"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         var signals: [AiSignal] = []
         if let list = object["signals"] as? [[String: Any]] {
