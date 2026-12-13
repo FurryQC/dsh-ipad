@@ -10,6 +10,7 @@ import UserNotifications
 /// 这一页只负责配置（写进 App Group）和把用户引到系统广播入口。
 struct WatchView: View {
     @Environment(\.dshDismiss) private var dismiss
+    @EnvironmentObject private var model: AppModel
     @State private var config = WatchShared.load()
     @State private var lastResult: String = ""
     @State private var lastAt: Date?
@@ -181,6 +182,21 @@ struct WatchView: View {
             }
             // 点圆钮的同时把配置写进共享容器，省掉「忘了点保存」这一步。
             .simultaneousGesture(TapGesture().onEnded { save() })
+            if model.watchActive {
+                Button {
+                    stop()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "stop.circle")
+                        Text("停止识别")
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(Theme.danger)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Theme.danger.opacity(0.12)))
+                }
+            }
             Text("右上角红条停止")
                 .font(.system(size: 11))
                 .foregroundColor(Theme.textTertiary)
@@ -279,9 +295,10 @@ struct WatchView: View {
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.accent))
             }
             if savedHint {
-                Text("已保存，重开广播后生效")
+                Text("已保存并开始轮询；点上面的圆钮启动扩展")
                     .font(.system(size: 11))
                     .foregroundColor(Theme.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !status.isEmpty {
                 Text(status)
@@ -306,17 +323,30 @@ struct WatchView: View {
         // 扩展读不到钥匙串，所以把 key 复制进共享容器（UserDefaults + 文件双写）。
         let key = Keychain.loadAPIKey()
         if !key.isEmpty { config.apiKey = key }
-        WatchShared.save(config)
+        guard !config.apiKey.isEmpty else {
+            WatchShared.save(config)
+            savedHint = false
+            status = "还没填 API key：不会开始轮询，扩展启动后也会直接报错"
+            return
+        }
+        // 保存即开始：复用 AppModel 的帧轮询/识别循环，不在 View 里复制一份。
+        model.startWatchFromSettings(config)
+        config.enabled = true
         savedHint = true
         // 写完立刻按扩展那条路径读回来，把「到底写进去了没有、从哪读的」摊开。
         let check = WatchShared.loadConfigDetailed()
-        if config.apiKey.isEmpty {
-            status = "还没填 API key"
-        } else if check.config.enabled {
-            status = "已写入共享容器（读回来源：\(check.source)）。\(check.detail)"
+        if check.config.enabled {
+            status = "已写入共享容器并开始轮询（读回来源：\(check.source)）。\(check.detail)"
         } else {
             status = "写入后读不回来（读回来源：\(check.source)）。\(check.detail)"
         }
+    }
+
+    private func stop() {
+        model.stopWatchFromSettings()
+        config.enabled = false
+        savedHint = false
+        status = "已停止轮询并清掉共享帧；扩展还在广播的话，从控制中心红条停掉"
     }
 
     private func requestNotificationPermission() {
