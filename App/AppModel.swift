@@ -200,8 +200,8 @@ final class AppModel: ObservableObject {
         CompanionService.shared.bootstrap()
         // 通知 delegate 必须早于任何通知到达；AppModel.init 比界面出现更早。
         NotificationRouter.shared.attach(model: self)
-        // 导演开局点名 / 手动加角色都会改 groups：新角色没有子对话时补一条并回填，
-        // 导演台的角色卡片才跳得进去。
+        // 角色扮演开局点名 / 手动新建子智能体都会改 groups：新角色没有子对话时补一条并回填，
+        // 角色扮演页的角色卡片才跳得进去。
         rolePlaySync = RolePlayStore.shared.$groups
             .sink { [weak self] groups in
                 Task { @MainActor in self?.syncCastSessions(groups) }
@@ -1173,15 +1173,21 @@ final class AppModel: ObservableObject {
         if isChat {
             let localSpecs = (Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs)
                 .filter { $0.function.name != "web_search" && $0.function.name != "web_fetch" }
-            guard chatWebEnabled else { return localSpecs.map { toolPayload($0) } }
+            guard chatWebEnabled else { return localSpecs.map { toolPayload($0) } + roleplayToolPayloads() }
             var specs = localSpecs
             specs += BuiltinTools.specs.filter { $0.function.name == "web_search" }
             specs += Tools.specs.filter { $0.function.name == "web_fetch" }
-            return specs.map { toolPayload($0) } + browserToolPayloads()
+            return specs.map { toolPayload($0) } + browserToolPayloads() + roleplayToolPayloads()
         }
         let specs = Tools.specs + PluginHost.shared.toolSpecs() + BuiltinTools.specs
-        // App 操控工具只在工作模式暴露：聊天里让它自己翻页改设置太容易越界。
+        // 其它 App 操控工具只在工作模式暴露：聊天里让它自己翻页改设置太容易越界。
+        // 角色扮演例外：用户在对话里同意开启后，需要 app_roleplay 把页面打开。
         return specs.map { toolPayload($0) } + browserToolPayloads() + AppControlTool.definitionsJSON()
+    }
+
+    /// 对话模式只放 `app_roleplay` 一个 App 操控工具，够打开角色扮演页，不给翻页/改设置的权限。
+    private func roleplayToolPayloads() -> [[String: Any]] {
+        return AppControlTool.definitionsJSON().filter { ($0["name"] as? String) == "app_roleplay" }
     }
 
     /// 一条 ToolSpec 转成 Messages API 的 tools 数组元素。
@@ -1375,10 +1381,15 @@ final class AppModel: ObservableObject {
                 prompt += memory + "\n\n"
             }
         }
-        // 多人角色扮演：主对话得知道现在有哪个剧组、在演什么，不然「他们」是谁全靠猜。
+        // 角色扮演：主对话得知道现在有哪个剧组、在演什么，不然「他们」是谁全靠猜。
         let rolePlay = RolePlayStore.shared.promptFragment(for: sessionID)
         if !rolePlay.isEmpty {
             prompt += rolePlay + "\n\n"
+        }
+        // 如果这个会话是某个角色的子智能体，把那个人设注入系统提示词。
+        let castPersona = RolePlayStore.shared.personaFragment(for: sessionID)
+        if !castPersona.isEmpty {
+            prompt += castPersona + "\n\n"
         }
         return prompt
             + DSHPrompt.ipadAppendix(toolNames: activeToolNames(isChat: isChat), mode: isChat ? "chat" : "work")
@@ -1387,7 +1398,7 @@ final class AppModel: ObservableObject {
     /// 当前模式真正发给模型的工具名，用于系统提示词里的「可用工具」。
     private func activeToolNames(isChat: Bool) -> [String] {
         if isChat {
-            var names = ["ask_user"]
+            var names = ["ask_user", "app_roleplay"]
             if chatWebEnabled {
                 names += ["web_search", "web_fetch", "browser_open", "browser_read"]
             }
@@ -1466,12 +1477,15 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// 给还没有子对话的角色建一条会话并回填，导演台的角色卡片才能跳进去。
-    /// 由 `RolePlayStore.$groups` 的订阅驱动，导演开局点名和手动加人都覆盖到。
+    /// 给还没有子对话的角色建一条会话并回填，角色扮演页的卡片才能跳进去。
+    /// 由 `RolePlayStore.$groups` 的订阅驱动，开局点名和手动新建子智能体都覆盖到。
     private func syncCastSessions(_ groups: [RPGroup]) {
         var added = false
         for group in groups {
-            for cast in group.casts where cast.status != .removed && cast.sessionID == nil {
+            for cast in group.casts where cast.status != .removed {
+                let hasSession = !cast.sessionID.isEmpty
+                    && sessions.contains { $0.id.uuidString == cast.sessionID }
+                guard !hasSession else { continue }
                 let session = ChatSession(title: cast.name, mode: .chat)
                 sessions.insert(session, at: 0)
                 RolePlayStore.shared.setCastSession(groupID: group.id,
@@ -1483,6 +1497,34 @@ final class AppModel: ObservableObject {
         guard added else { return }
         sortSessions()
         save()
+    }
+
+    /// 角色扮演页的「新建子智能体」：建 cast、建一条真实子会话，并把两者绑起来。
+    /// 子会话的系统提示词由 `RolePlayStore.personaFragment(for:)` 按绑定关系注入。
+    /// 返回 nil 表示位置满了（已排进候补队列）或名字为空。
+    @discardableResult
+    func createRolePlaySubAgent(groupID: String, name: String, persona: String) -> RPCast? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        guard let cast = RolePlayStore.shared.addCast(groupID: groupID,
+                                                      name: trimmed,
+                                                      persona: persona) else {
+            return nil
+        }
+        // 同名角色已经存在，且子会话还在：不重复建会话；绑定失效则重建一条。
+        if !cast.sessionID.isEmpty,
+           sessions.contains(where: { $0.id.uuidString == cast.sessionID }) {
+            return cast
+        }
+
+        let session = ChatSession(title: trimmed, mode: .chat)
+        sessions.insert(session, at: 0)
+        RolePlayStore.shared.setCastSession(groupID: groupID,
+                                            castID: cast.id,
+                                            sessionID: session.id.uuidString)
+        sortSessions()
+        save()
+        return RolePlayStore.shared.cast(groupID: groupID, castID: cast.id) ?? cast
     }
 
     /// 智能体团队的汇总结果：单独存成一个会话，别跟着执行页一起消失。
