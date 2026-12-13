@@ -1,6 +1,7 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// 音乐页：搜索、结果、当前封面和播放控制。单独一个页面，从设置或对话入口用 fullScreenCover 打开。
+/// 音乐页：搜索、本地导入、当前封面和播放控制。单独一个页面，从设置或对话入口用 fullScreenCover 打开。
 struct MusicView: View {
     @Environment(\.dshDismiss) private var dismiss
     @ObservedObject private var service = MusicService.shared
@@ -8,6 +9,8 @@ struct MusicView: View {
     @State private var keyword = ""
     @State private var results: [MusicTrack] = []
     @State private var isSearching = false
+    @State private var isImporting = false
+    @State private var showImporter = false
     @State private var scrub: Double = 0
     @State private var isScrubbing = false
 
@@ -18,6 +21,7 @@ struct MusicView: View {
                     VStack(spacing: 14) {
                         nowPlayingSection
                         searchSection
+                        importHint
                         errorSection
                         resultsSection
                     }
@@ -31,6 +35,17 @@ struct MusicView: View {
             .navigationTitle("音乐")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showImporter = true
+                    } label: {
+                        Image(systemName: "folder.badge.plus")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundColor(Theme.accent)
+                    }
+                    .disabled(isImporting)
+                    .accessibilityLabel("导入本地音乐")
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("完成") { dismiss() }
                         .font(Theme.body(14))
@@ -40,6 +55,18 @@ struct MusicView: View {
             .preferredColorScheme(.dark)
         }
         .navigationViewStyle(.stack)
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: [.audio],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                importLocal(urls)
+            case .failure(let error):
+                service.lastError = "导入失败：\(error.localizedDescription)"
+            }
+        }
         .onReceive(service.$progress) { value in
             if !isScrubbing {
                 scrub = value
@@ -210,6 +237,21 @@ struct MusicView: View {
         .dshFieldChrome()
     }
 
+    /// 在线解析依赖网易云登录 cookie，多数歌拿不到地址；把这条限制写在页面上。
+    private var importHint: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "info.circle")
+                .font(.system(size: 10, weight: .medium))
+                .padding(.top, 1)
+            Text("在线解析需要网易云 cookie，多数歌会失败；推荐导入本地文件。")
+                .font(Theme.body(10))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundColor(Theme.textTertiary)
+        .padding(.horizontal, 2)
+    }
+
     private var canSearch: Bool {
         !keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSearching
     }
@@ -266,7 +308,7 @@ struct MusicView: View {
                 Text("搜歌名或歌手，点结果就能播")
                     .font(Theme.body(12))
                     .foregroundColor(Theme.textSecondary)
-                Text("网易云网页接口，不保证每首都拿得到播放地址")
+                Text("在线解析需要网易云 cookie，多数歌会失败；推荐导入本地文件")
                     .font(Theme.body(10))
                     .foregroundColor(Theme.textTertiary)
                     .multilineTextAlignment(.center)
@@ -317,6 +359,19 @@ struct MusicView: View {
         }
     }
 
+    /// 导入后直接列出新曲目并播第一首；单首失败由 service 写 lastError。
+    private func importLocal(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        isImporting = true
+        Task { @MainActor in
+            let tracks = await service.importLocalFiles(urls)
+            isImporting = false
+            guard let first = tracks.first else { return }
+            results = tracks
+            await service.play(first)
+        }
+    }
+
     private func runSearch() {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty, !isSearching else { return }
@@ -342,9 +397,10 @@ struct MusicView: View {
     }
 }
 
-/// 对话页底部可单独插入的迷你播放条。
+/// 对话页底部可单独插入的迷你播放条。默认整条可点，用来打开音乐页。
 struct MiniPlayerBar: View {
     @ObservedObject private var service = MusicService.shared
+    var onOpen: () -> Void = {}
 
     var body: some View {
         Group {
@@ -381,6 +437,8 @@ struct MiniPlayerBar: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
                 .dshGlass(radius: 16)
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .onTapGesture { onOpen() }
             }
         }
         .buttonStyle(.plain)
