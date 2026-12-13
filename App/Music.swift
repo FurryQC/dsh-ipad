@@ -197,6 +197,80 @@ final class MusicService: ObservableObject {
         }
     }
 
+    // MARK: - 本地导入
+
+    /// 把用户挑的音频复制进 `Documents/Music/`，登记进现有队列并返回新曲目。
+    /// 复制失败的单首写进 `lastError`，不影响其它文件。
+    func importLocalFiles(_ urls: [URL]) async -> [MusicTrack] {
+        var imported: [MusicTrack] = []
+        for url in urls {
+            let needsAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if needsAccess { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let directory = try Self.ensureMusicDirectory()
+                let destination = Self.uniqueDestination(in: directory, name: url.lastPathComponent)
+                try FileManager.default.copyItem(at: url, to: destination)
+                var duration = 0
+                let asset = AVURLAsset(url: destination)
+                if let time = try? await asset.load(.duration) {
+                    let seconds = time.seconds
+                    if seconds.isFinite, seconds > 0 {
+                        duration = Int((seconds * 1000).rounded())
+                    }
+                }
+                let track = MusicTrack(
+                    id: "local-\(destination.lastPathComponent)",
+                    title: url.deletingPathExtension().lastPathComponent,
+                    artist: "本地文件",
+                    album: "本地导入",
+                    duration: duration,
+                    coverURL: nil,
+                    playURL: destination.absoluteString
+                )
+                imported.append(track)
+            } catch {
+                lastError = "本地导入失败（\(url.lastPathComponent)）：\(describe(error))"
+            }
+        }
+        if !imported.isEmpty {
+            queue.insert(contentsOf: imported, at: 0)
+            lastError = nil
+        }
+        return imported
+    }
+
+    /// `Documents/Music/`，不存在就建。导入的音频都放这里，重启后仍能按路径播。
+    private static func ensureMusicDirectory() throws -> URL {
+        let documents = try FileManager.default.url(
+            for: .documentDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+        let directory = documents.appendingPathComponent("Music", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    /// 同名文件不覆盖：依次试 `名字-2.mp3`、`名字-3.mp3`。
+    private static func uniqueDestination(in directory: URL, name: String) -> URL {
+        let candidate = directory.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: candidate.path) else { return candidate }
+        let base = candidate.deletingPathExtension().lastPathComponent
+        let ext = candidate.pathExtension
+        var index = 2
+        while true {
+            let suffix = ext.isEmpty ? "" : ".\(ext)"
+            let next = directory.appendingPathComponent("\(base)-\(index)\(suffix)")
+            if !FileManager.default.fileExists(atPath: next.path) {
+                return next
+            }
+            index += 1
+        }
+    }
+
     /// 用 HEAD 跟完 302，拿到真正的 CDN 地址，不把音频下载进内存。
     private func resolvePlayURL(for track: MusicTrack) async throws -> URL {
         if let raw = track.playURL, let cached = URL(string: raw), cached.scheme != nil {
@@ -223,14 +297,18 @@ final class MusicService: ObservableObject {
         guard let http = response as? HTTPURLResponse else {
             throw MusicError.message("播放地址返回了无法识别的响应")
         }
+        // 未登录请求大多直接回 404 / 403，或跳去 /404 页面；这里如实说清原因。
+        if http.statusCode == 404 || http.statusCode == 403 {
+            throw MusicError.message("在线解析需要网易云登录 cookie，这首歌拿不到播放地址；建议导入本地音频文件")
+        }
         guard (200...399).contains(http.statusCode) else {
-            throw MusicError.message("播放地址 HTTP \(http.statusCode)")
+            throw MusicError.message("播放地址 HTTP \(http.statusCode)，在线解析需要网易云 cookie")
         }
         guard let finalURL = response.url else {
             throw MusicError.message("播放地址没有跳转到音频文件")
         }
         if finalURL.path == "/404" || finalURL.absoluteString.contains("/404") {
-            throw MusicError.message("这首歌暂时没有版权或已下架")
+            throw MusicError.message("在线解析需要网易云登录 cookie，网易云返回了 404；建议导入本地音频文件")
         }
         guard let httpsURL = upgradeToHTTPS(finalURL) else {
             throw MusicError.message("播放地址无效")
