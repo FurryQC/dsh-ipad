@@ -81,6 +81,10 @@ final class MemoryStore: ObservableObject {
     static let shared = MemoryStore()
 
     @Published private(set) var items: [MemoryItem] = []
+    /// 读写记忆时的可观察错误。失败不静默，记忆页可以据此提示。
+    @Published private(set) var errorText: String?
+    /// 读写失败时的附加回调。AppModel 把它接到运行日志，失败不只停在记忆页。
+    var onError: ((String) -> Void)?
 
     /// 单个会话最多喂给模型的条数，避免提示词被会话记忆淹没。
     static let maxPromptItemsPerSession = 12
@@ -99,7 +103,17 @@ final class MemoryStore: ObservableObject {
         Self.documentsURL.appendingPathComponent("memory.json")
     }
 
+    private var backupURL: URL {
+        Self.documentsURL.appendingPathComponent("memory.bak.json")
+    }
+
     private init() {}
+
+    /// 记下错误并通知外部；errorText 仍留给记忆页直接显示。
+    private func report(_ message: String) {
+        errorText = message
+        onError?(message)
+    }
 
     // MARK: 持久化
 
@@ -107,17 +121,32 @@ final class MemoryStore: ObservableObject {
     func load() {
         guard !loaded else { return }
         loaded = true
-        guard let data = try? Data(contentsOf: fileURL) else { return }
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            report("记忆读取失败：\(error.localizedDescription)")
+            return
+        }
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in
             let container = try decoder.singleValueContainer()
             return try MemoryCoding.decodeDate(container)
         }
-        items = (try? decoder.decode([MemoryItem].self, from: data)) ?? []
+        do {
+            items = try decoder.decode([MemoryItem].self, from: data)
+            errorText = nil
+        } catch {
+            backupCurrentFile()
+            items = []
+            report("记忆文件解析失败，已备份为 memory.bak.json：\(error.localizedDescription)")
+        }
     }
 
-    /// 写入磁盘；编码失败时内存副本仍然有效。
+    /// 写入磁盘；编码或写入失败时保留旧文件并给出可观察错误。
     func save() {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -125,8 +154,26 @@ final class MemoryStore: ObservableObject {
             var container = encoder.singleValueContainer()
             try container.encode(MemoryCoding.isoFormatter.string(from: date))
         }
-        guard let data = try? encoder.encode(items) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        do {
+            let data = try encoder.encode(items)
+            try data.write(to: fileURL, options: .atomic)
+            errorText = nil
+        } catch {
+            backupCurrentFile()
+            report("记忆保存失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// 把现有文件复制成 memory.bak.json；失败只影响备份，不掩盖原始错误。
+    private func backupCurrentFile() {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: backupURL)
+            try FileManager.default.copyItem(at: fileURL, to: backupURL)
+        } catch {
+            errorText = "记忆备份失败：\(error.localizedDescription)"
+            onError?(errorText ?? "")
+        }
     }
 
     // MARK: 写入
@@ -270,7 +317,7 @@ final class MemoryStore: ObservableObject {
     // MARK: 提示词文案
 
     private static let promptHeader = """
-    以下是用户确认过、希望你长期记住的信息。回答时自然遵守，不要逐条复述：
+    以下是自动提炼、可在记忆页编辑的信息。回答时自然遵守，不要逐条复述：
     """
 
     private static let promptFooter = "（这些记忆若与用户当前要求冲突，以当前要求为准。）"
@@ -306,9 +353,10 @@ enum MemoryExtractor {
     }
 
     /// 非流式的 Messages 请求，要求模型只输出一个 JSON 字符串数组。
-    static func makeRequest(base: String, apiKey: String, model: String, transcript: String) -> URLRequest {
-        let fallback = URL(string: "https://api.deepseek.com/v1/messages")!
-        var request = URLRequest(url: MessagesAPI.endpoint(base: base) ?? fallback)
+    /// 接口地址完全拼不出来时返回 nil，由调用方跳过这一轮提炼。
+    static func makeRequest(base: String, apiKey: String, model: String, transcript: String) -> URLRequest? {
+        guard let url = MessagesAPI.endpoint(base: base) else { return nil }
+        var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
