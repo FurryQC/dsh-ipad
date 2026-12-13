@@ -24,7 +24,7 @@ enum AppPage: String, CaseIterable {
         case .settings: return "设置"
         case .music: return "音乐"
         case .memory: return "记忆"
-        case .director: return "导演"
+        case .director: return "角色扮演"
         }
     }
 
@@ -74,7 +74,7 @@ struct AppActionHandlers {
 
     // MARK: 角色扮演
 
-    /// 打开导演页。
+    /// 打开角色扮演页。
     var openDirector: (() -> Void)? = nil
     /// 开始角色扮演，参数是世界设定，可为空串。
     var startRolePlay: ((String) -> Void)? = nil
@@ -135,7 +135,7 @@ enum AppControlTool: String, CaseIterable {
     var description: String {
         switch self {
         case .switchPage:
-            return "切换 App 当前页面。page 取 chat（对话）/ work（工作）/ settings（设置）/ music（音乐）/ memory（记忆）/ director（导演）。只切页，不新建会话、不改设置。"
+            return "切换 App 当前页面。page 取 chat（对话）/ work（工作）/ settings（设置）/ music（音乐）/ memory（记忆）/ director（角色扮演）。只切页，不新建会话、不改设置。"
         case .settings:
             return "读取和/或写入 App 设置。get 是设置键数组，set 是键值对象（值统一字符串化，布尔写 true/false 的字符串形式）；两者可同时出现，先写后读。常见键：theme、font、wallpaper、glassRefraction、glassBlur、popupBlur、systemPrompt。"
         case .state:
@@ -145,7 +145,7 @@ enum AppControlTool: String, CaseIterable {
         case .memory:
             return "长期记忆。action=remember 需要 text；action=recall 不需要额外参数；action=forget 需要 text。remember/forget 的成功与否会在结果里说明。"
         case .roleplay:
-            return "角色扮演与导演页。action=open 打开导演页；action=start 开始角色扮演，world 可选。"
+            return "角色扮演。action=open 打开角色扮演页；action=start 开始角色扮演，world 可选。"
         case .notify:
             return "发一条系统通知，title 为标题、body 为正文。"
         case .session:
@@ -190,7 +190,7 @@ enum AppControlTool: String, CaseIterable {
         case .roleplay:
             return Self.schema(
                 [
-                    "action": Self.enumProp(["open", "start"], "open 打开导演页、start 开始角色扮演。"),
+                    "action": Self.enumProp(["open", "start"], "open 打开角色扮演页、start 开始角色扮演。"),
                     "world": Self.prop("string", "start 时的世界设定，可省略。"),
                 ],
                 required: ["action"]
@@ -545,7 +545,7 @@ final class AppControl: ObservableObject {
                 throw missingHandler("openDirector", tool: .roleplay)
             }
             openDirector()
-            return "已打开导演页。"
+            return "已打开角色扮演页。"
         case "start":
             guard let startRolePlay = handlers.startRolePlay else {
                 throw missingHandler("startRolePlay", tool: .roleplay)
