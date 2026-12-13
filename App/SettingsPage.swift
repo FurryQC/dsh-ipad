@@ -170,6 +170,7 @@ struct SettingsPage: View {
         }
         .fullScreenCover(isPresented: $showAgentTeam) {
             AgentTeamView(apiKey: model.apiKey, baseURL: model.baseURL, model: model.model)
+                .environmentObject(model)
                 .preferredColorScheme(.dark)
                 .environment(\.dshDismiss, { showAgentTeam = false })
         }
@@ -932,6 +933,17 @@ struct SettingsPage: View {
 
                 SettingsDivider()
 
+                SettingsToggleRow(
+                    title: "自动积累记忆",
+                    note: "每轮对话结束后自动提炼；关掉后只保留手动记忆，不再新增。",
+                    isOn: Binding(
+                        get: { model.memoryAutoExtractEnabled },
+                        set: { model.memoryAutoExtractEnabled = $0 }
+                    )
+                )
+
+                SettingsDivider()
+
                 Button {
                     showMemory = true
                 } label: {
@@ -942,6 +954,14 @@ struct SettingsPage: View {
                     )
                 }
                 .buttonStyle(.plain)
+
+                if let error = memory.errorText {
+                    Text(error)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
 
                 SettingsDivider()
 
@@ -994,7 +1014,7 @@ struct SettingsPage: View {
                 } label: {
                     SettingsNavRow(
                         title: "音乐",
-                        detail: "搜本地音乐并播放，不接在线解析",
+                        detail: "在线解析需要网易云 cookie，多数歌会失败；推荐导入本地文件",
                         trailingDetail: MusicService.shared.current?.title
                     )
                 }
